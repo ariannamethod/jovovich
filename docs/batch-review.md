@@ -26,6 +26,44 @@ Changed submodule pins are included even when the reviewed repository has
 use the short format with full old/new commit IDs, independent of
 `diff.submodule`. This captures the dependency pin change at its Git path.
 
+## Add a learned signature
+
+For reports with verified paired execution traces, add the signature pass:
+
+```sh
+./build/jovovich-report batch.jsonl answers.jsonl \
+  --signature model.gguf tokenizer.gguf > report.md
+```
+
+This uses the original pinned OneJev model and the 44 KiB of learned output
+rows in `models/signature-head.f32`. It generates two forms, once per report,
+from only the equal/different relation. The renderer inserts the exact observed
+and required values from each selected verified run and retains its file verdict:
+
+```text
+CLEAN: "Save". As required: "Save".
+CONCERN: "Delete". Expected: "Save".
+```
+
+Text retains its bytes; count and sequence traces use their existing canonical
+projections. Equality selects wording, independently of the model verdict.
+Rows without a selected execution receive no signature. Original answers,
+probabilities and saved fact/review evidence retain their content. The learned
+rows replace eleven private caption logits; the model's weights stay untouched.
+
+With `--json`, `signatures` contains the exact values, rendered text and status;
+`signature_generation` records raw forms, token IDs, stop reasons and SHA-256
+identities for weights, tokenizer, rows, policy and prompts. Unsupported forms
+or unfinished generation receive a marked factual fallback. Invalid assets or
+an inference failure abort publication. With no selected execution, generation
+is skipped and these fields are an empty array and `null`, respectively.
+
+The flag is optional. Run the real model check with
+`python3 tests/check_signature_report.py --native model.gguf tokenizer.gguf`.
+`make check` covers the report binding and fallback paths with explicit fixtures.
+On hosts where `/tmp` is RAM-backed, `TMPDIR` can point to trusted disk storage
+for the verified model copy, as with ordinary inference.
+
 ## Complete input and output
 
 Each packed input retains the [Git source contract](git-review.md) and adds:

@@ -1,0 +1,34 @@
+{
+  "schema": "jovovich.signature/1",
+  "weights_sha256": "b587ecb42b7d022f782ea72c8b84e94b8292ae3f5aa67e1364851b4d4e32b7e6",
+  "tokenizer_sha256": "9bad2a5c9b99fe69916a6c4bd09f96e385030585b136ee256067e054ec755b8e",
+  "rows_sha256": "6602f8df50d0e656d47366daf9ea6b5197fd04f4c89685ae9af5af224112734c",
+  "row_ids": [
+    25,
+    90,
+    313,
+    1577,
+    2483,
+    2683,
+    5308,
+    6081,
+    7563,
+    30003,
+    248046
+  ],
+  "width": 1024,
+  "storage": "eleven complete little-endian F32 output rows",
+  "bytes": 45056,
+  "training": {
+    "references": 2,
+    "positions": 21,
+    "updates": 10,
+    "learning_rate": 0.001
+  },
+  "scope": "Two caption forms for equal/different verified values. Host preserves verdict and inserts values.",
+  "validation": {
+    "judge_unchanged": 40,
+    "caption_forms": 2,
+    "renderer_payloads": 70
+  }
+}

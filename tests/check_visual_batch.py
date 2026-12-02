@@ -150,6 +150,22 @@ def main():
                                          concern_visual[0]+traced_vote+clean_visual[1]))
         assert trace_report["summary"]["verdict"] == "CONCERN"
         assert trace_report["execution_summary"] == dict(selected_runs=1, met=1, failed=0)
+        # A learned caption belongs to presentation, not the saved fact/review.
+        history = work / "signature-history"; history.mkdir()
+        metadata = work / "signature-pr.json"
+        metadata.write_text(encode(dict(number=7, url="https://github.com/studio/east/pull/7",
+            createdAt="2026-10-01T09:00:00Z", baseRefOid=source["base_commit"], headRefOid=source["head_commit"])))
+        record = ["--memory", history, "--record-pr", "studio/east", metadata]
+        ordinary = command([args.report, batch, answers, "--with-visual", memory, "studio/east", 7, "--json", *record])
+        checkpoints = {p.name:p.read_bytes() for p in history.glob("*.checkpoint")}
+        assert checkpoints
+        signed = json.loads(command([ROOT / "build/report-signature-fixture", batch, answers,
+            "--with-visual", memory, "studio/east", 7, "--json", *record, "--signature", "unused", "unused"]))
+        assert {k:v for k,v in signed.items() if k not in ("signatures", "signature_generation")} == json.loads(ordinary)
+        assert signed["signatures"] == [dict(file="math.c", verdict="CLEAN", observed="x * x", required="x * x",
+            text='CLEAN: "x * x". As required: "x * x".', status="generated")]
+        assert {p.name:p.read_bytes() for p in history.glob("*.checkpoint")} == checkpoints
+        print("PASS: mixed report signature preserves the exact AML review checkpoint")
         # A semantic tie is CONCERN even when its letter is B.
         tied = []
         for raw in clean_visual:

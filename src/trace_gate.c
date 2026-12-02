@@ -115,6 +115,27 @@ int jov_trace_meets(const char *oracle,const char *observed) {
     return invalid ? -1 : !strcmp(got,needed);
 }
 
+int jov_trace_values(const char *gate,const jov_trace_measurement *measurement,
+                     char **observed,char **required) {
+    *observed=NULL;*required=NULL;
+    metric_kind kind=metric(gate);const char *run=measurement->run;
+    char *target=nj_string(nj_get(gate,"target"));char got[EFFECT_BYTES],needed[EFFECT_BYTES];
+    int bad=!run || kind==INVALID || (kind==COUNT?!identifier(target):target!=NULL) ||
+        project(nj_get(run,"head"),kind,target,0,got) ||
+        project(nj_get(run,"required"),kind,target,1,needed);
+    free(target);if(bad)return 1;
+    if((!strcmp(got,needed))!=measurement->meets_requirement)return 1;
+    if(kind==TEXT) {
+        *observed=nj_string(nj_get(run,"head"));*required=nj_string(nj_get(run,"required"));
+    }else {
+        *observed=malloc(strlen(got)+1);*required=malloc(strlen(needed)+1);
+        if(*observed)strcpy(*observed,got);
+        if(*required)strcpy(*required,needed);
+    }
+    if(!*observed || !*required){free(*observed);free(*required);*observed=NULL;*required=NULL;return 1;}
+    return 0;
+}
+
 int jov_trace_write_change(FILE *out, const char *gate, const jov_trace_measurement *measurement,
                            const char *file, int json) {
     metric_kind kind = metric(gate);
