@@ -5,7 +5,7 @@
 /* Each job uses an operator-supplied driver for execution localization, an
  * explicit snapshot, or all snapshot paths selected by a repository policy. */
 typedef struct { const char *repo,*driver,*file,*routes; } finding_job;
-typedef struct { int json,count,visual_pr,compare_previous; const char *memory,*pr_scope,*pr_metadata,*visual_memory,*visual_scope; FILE *archive; char *coverage; finding_job jobs[JOV_BATCH_MAX_FILES+1]; } report_options;
+typedef struct { int json,count,visual_pr,compare_previous; const char *memory,*pr_scope,*pr_metadata,*visual_memory,*visual_scope,*signature_model,*signature_tokenizer; FILE *archive; char *coverage; finding_job jobs[JOV_BATCH_MAX_FILES+1]; } report_options;
 
 static int report_arguments(int argc,char **argv,report_options *opts) {
     if (argc<3) return 1;
@@ -14,6 +14,9 @@ static int report_arguments(int argc,char **argv,report_options *opts) {
     for (int i=3;i<argc;) {
         const char *flag=argv[i++];
         if (!strcmp(flag,"--json") && !opts->json) { opts->json=1; continue; }
+        if (!strcmp(flag,"--signature") && !opts->signature_model && argc-i>=2) {
+            opts->signature_model=argv[i++];opts->signature_tokenizer=argv[i++];continue;
+        }
         if (!strcmp(flag,"--compare-previous") && !opts->compare_previous) { opts->compare_previous=1; continue; }
         if(!strcmp(flag,"--with-visual") && !opts->visual_memory && argc-i>=3) {
             char *end;errno=0;long pr=strtol(argv[i+2],&end,10);

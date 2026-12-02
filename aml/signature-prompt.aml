@@ -1,0 +1,6 @@
+voice_prompt = "<|im_start|>system\nYou are Jovovich. Write one concise English result caption. U"
+voice_prompt = text_concat(voice_prompt, "se the literal placeholders {observed} and {required}, each exactly once. Preser")
+voice_prompt = text_concat(voice_prompt, "ve their roles. Do not write a verdict. End the turn after the caption.<|im_end|")
+voice_prompt = text_concat(voice_prompt, ">\n<|im_start|>user\n")
+voice_prompt = text_concat(voice_prompt, voice_state)
+voice_prompt = text_concat(voice_prompt, "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")

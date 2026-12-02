@@ -12,6 +12,8 @@
 #include "git_command.h"
 #include "visual_batch.h"
 #include "html_state.h"
+#include "caption.h"
+#include "signature.h"
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -29,6 +31,8 @@ typedef struct {
     jov_fact *fact;
     jov_visual_batch visual;
     jov_html_state html;
+    char *signature,*signature_observed,*signature_required;
+    int signature_status;
 } input;
 #include "report_findings.h"
 static int eq(const char*obj,const char*key,const char*want) {
@@ -179,7 +183,7 @@ int main(int argc,char **argv) {
     const char *manifest_path = jov_manifest_option(&argc, argv);
     report_options opts={0};
     if (!manifest_path || report_arguments(argc,argv,&opts)) {
-        fprintf(stderr,"Usage: %s [--model onejev|onejev1.6] BATCH ANSWERS [--json] [--with-visual MEMORY OWNER/REPO PR | --locate REPO DRIVER] [--memory DIR] [--snapshot REPO DRIVER FILE | --auto-snapshots REPO DRIVER ROUTES.json] [--record-pr OWNER/REPO PR.json] [--compare-previous]\n",argv[0]);
+        fprintf(stderr,"Usage: %s [--model onejev|onejev1.6] BATCH ANSWERS [--json] [--signature MODEL.gguf TOKENIZER.gguf] [--with-visual MEMORY OWNER/REPO PR | --locate REPO DRIVER] [--memory DIR] [--snapshot REPO DRIVER FILE | --auto-snapshots REPO DRIVER ROUTES.json] [--record-pr OWNER/REPO PR.json] [--compare-previous]\n",argv[0]);
         return 2;
     }
     jov_pr pr={0};
@@ -232,6 +236,24 @@ int main(int argc,char **argv) {
     if(!verdict || (strcmp(verdict,"CLEAN") && strcmp(verdict,"CONCERN")) || am_get_var_float("reviewed_files")!=count || concern<0 || concern>count)goto done;
     /* Further AML programs may replace the variable holding this verdict. */
     verdict = !strcmp(verdict,"CLEAN") ? "CLEAN" : "CONCERN";
+    jov_signature signatures={0};
+    if(opts.signature_model) {
+        if(!eq(manifest,"weights_sha256",JOV_SIGNATURE_MODEL) ||
+           !eq(manifest,"tokenizer_sha256",JOV_SIGNATURE_TOKENIZER)) {
+            fputs("Signature rows require the original OneJev model\n",stderr);goto done;
+        }
+        if(checked_runs && jov_signature_generate(&signatures,opts.signature_model,opts.signature_tokenizer,"models/signature-head.f32")) {
+            fputs("Cannot verify or generate signature forms\n",stderr);goto done;
+        }
+        for(int i=0;i<count;i++) {
+            input *p=inputs+i;if(!p->measurement.run)continue;
+            if(jov_trace_values(nj_get(p->row,"trace_evidence"),&p->measurement,&p->signature_observed,&p->signature_required))goto done;
+            int relation=strcmp(p->signature_observed,p->signature_required)!=0;size_t size;
+            if(jov_caption_render((int)flags[i],(const unsigned char*)signatures.text[relation],strlen(signatures.text[relation]),
+                signatures.stop[relation]==0,(const unsigned char*)p->signature_observed,strlen(p->signature_observed),
+                (const unsigned char*)p->signature_required,strlen(p->signature_required),&p->signature,&size,&p->signature_status))goto done;
+        }
+    }
     out=tmpfile();if(!out || fcntl(fileno(out),F_SETFD,FD_CLOEXEC)<0)goto done;
     if(json) {
     fprintf(out,"{\"schema\":\"jovovich.review-report/%d\",\"scope\":\"all_changed_paths\",",visual_count?2:1);json_field(out,"batch_id",digest);
@@ -246,6 +268,20 @@ int main(int argc,char **argv) {
     fputs(",\"summary\":{",out);json_field(out,"verdict",verdict);
     fprintf(out,",\"reviewed_files\":%d,\"concern_files\":%d,\"clean_files\":%d},\"reviews\":[",count,concern,count-concern);
     for(int i=0;i<count;i++){if(i)fputc(',',out);fputs(results[i],out);}fputc(']',out);
+    if(opts.signature_model) {
+        fputs(",\"signature_generation\":",out);
+        if(checked_runs)jov_signature_json(out,&signatures);else fputs("null",out);
+        fputs(",\"signatures\":[",out);int listed=0;
+        const char *statuses[]={"generated","fallback_unfinished","fallback_form"};
+        for(int i=0;i<count;i++) {
+            input *p=inputs+i;if(!p->signature)continue;
+            if(listed++)fputc(',',out);
+            fputc('{',out);json_field(out,"file",p->file);fputc(',',out);json_field(out,"verdict",flags[i]?"CONCERN":"CLEAN");
+            fputc(',',out);json_field(out,"observed",p->signature_observed);fputc(',',out);json_field(out,"required",p->signature_required);
+            fputc(',',out);json_field(out,"text",p->signature);fputc(',',out);json_field(out,"status",statuses[p->signature_status]);fputc('}',out);
+        }
+        fputc(']',out);
+    }
     const char *groups[] = {"execution_changes","execution_rechecks"};
     for (int recheck=0; recheck<=1; recheck++) {
         int started=0;
@@ -301,6 +337,7 @@ int main(int argc,char **argv) {
                 }
                 if(!failed && p->measurement.run)
                     failed=jov_trace_write_change(out,nj_get(p->row,"trace_evidence"),&p->measurement,p->file,0);
+                if(!failed && p->signature)fprintf(out,"\n**Signature%s**\n\n```text\n%s\n```\n",p->signature_status?" (factual fallback)":"",p->signature);
                 jov_replay_ref prior;
                 if (jov_replay_ref_read(nj_get(trace, "replayed_from"), &prior)) failed = 1;
                 else jov_replay_ref_markdown(out, &prior);
@@ -330,6 +367,6 @@ done:
     if(batch)fclose(batch);
     if(answers)fclose(answers);
     if(out && fclose(out))rc=1;
-    for(int i=0;i<JOV_BATCH_MAX_FILES;i++){input*p=inputs+i;jov_fact_free(p->fact);jov_visual_batch_free(&p->visual);jov_html_free(&p->html);free(p->row);free(p->id);free(p->file);free(p->context);free(p->rule);free(p->change);free(p->batch);for(int j=0;j<6;j++)free(p->origin[j]);free(results[i]);}
+    for(int i=0;i<JOV_BATCH_MAX_FILES;i++){input*p=inputs+i;jov_fact_free(p->fact);jov_visual_batch_free(&p->visual);jov_html_free(&p->html);free(p->signature);free(p->signature_observed);free(p->signature_required);free(p->row);free(p->id);free(p->file);free(p->context);free(p->rule);free(p->change);free(p->batch);for(int j=0;j<6;j++)free(p->origin[j]);free(results[i]);}
     free(manifest);free(extra);am_persistent_mode(0);return rc?1:0;
 }
