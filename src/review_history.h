@@ -2,7 +2,7 @@
 #define JOV_REVIEW_HISTORY_H
 #include <math.h>
 
-/* Offline views of complete, already-validated mixed review receipts. */
+/* Offline views of complete, already-validated model review receipts. */
 typedef struct {
     char *path;
     const char *input, *answer;
@@ -26,7 +26,8 @@ static int review_evidence_identity(const char *evidence, const char *id) {
 }
 
 static int review_identity(const char *evidence, const char *id) {
-    return !nj_is(nj_get(nj_get(evidence,"review"),"schema"),"jovovich.mixed-review/1") ||
+    const char *schema=nj_get(nj_get(evidence,"review"),"schema");
+    return (!nj_is(schema,"jovovich.mixed-review/1") && !nj_is(schema,"jovovich.text-review/1")) ||
         review_evidence_identity(evidence,id);
 }
 
@@ -136,7 +137,8 @@ static int saved_review_read(saved_review *review, const char *row, const char *
                    review_string(nj_get(p->answer,"model"),"id") || review_string(nj_get(p->answer,"model"),"revision")) return 1;
         review->concerns+=p->concern;
     }
-    return bad || !review->count || !review->visual ||
+    return bad || !review->count ||
+        (!!review->visual != nj_is(nj_get(r,"schema"),"jovovich.mixed-review/1")) ||
         review_summary(nj_get(r,"summary"),review->count,review->concerns,1) ||
         review_summary(nj_get(r,"visual_summary"),review->visual,review->visual_concerns,0);
 }
@@ -331,7 +333,7 @@ static int review_report_append(FILE *out, int json, const jov_pr *pr, const cha
     } else {
         fputs("\n## Since the previous review\n\n",out);jov_markdown_text(out,pr->repository,0);
         fprintf(out," #%s · journal entry %d\n\nCurrent observation: `%s`\n",pr->number,ai+1,key);
-        if(bi<0)fputs("\nNo earlier mixed review in this PR.\n",out);
+        if(bi<0)fprintf(out,"\nNo earlier %s review in this PR.\n",after.visual?"mixed":"model");
         else {
             fprintf(out,"\nPrevious observation: `%s` · journal entry %d\n\nHeads: ",before_id,bi+1);
             char *bh=nj_string(nj_get(before.evidence,"head_commit")),*ah=nj_string(nj_get(after.evidence,"head_commit"));
@@ -388,7 +390,7 @@ int jov_pr_reviews(const char *directory, const char *scope, const char *number,
 done:
     if(out)fclose(out);
     saved_review_free(&before);saved_review_free(&after);am_string_free(before_row);am_string_free(after_row);free(data);
-    if(failed)fputs("Cannot compare or index mixed reviews: invalid selection or receipt\n",stderr);
+    if(failed)fputs("Cannot compare or index model reviews: invalid selection or receipt\n",stderr);
     am_persistent_mode(0);return failed;
 }
 #endif

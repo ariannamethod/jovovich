@@ -49,7 +49,7 @@ static int report_arguments(int argc,char **argv,report_options *opts) {
         if (has_manual || !opts->memory) return 1;
         opts->jobs[opts->count++]=automatic;
     }
-    if(opts->compare_previous && (!opts->visual_memory || !opts->memory || !opts->pr_metadata))return 1;
+    if(opts->compare_previous && (!opts->memory || !opts->pr_metadata || opts->count))return 1;
     if(opts->visual_memory) {
         if(opts->count) {
             fputs("Mixed visual reports do not yet accept execution/snapshot replay\n",stderr);
@@ -57,6 +57,7 @@ static int report_arguments(int argc,char **argv,report_options *opts) {
         }
         return (!!opts->memory != !!opts->pr_metadata);
     }
+    if(!opts->count)return (!!opts->memory != !!opts->pr_metadata);
     return (opts->pr_metadata && !automatic.routes) || (opts->memory && !has_locate && !automatic.routes);
 }
 

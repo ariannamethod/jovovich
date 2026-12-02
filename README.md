@@ -189,10 +189,10 @@ input back to the bench. It runs the new base and head and asks the current
 contract what should have happened. The report names the review where she
 first saw the case. [Remember and replay a counterexample](docs/counterexamples.md)
 
-Complete text-and-image reviews can stay in that PR's history: original inputs,
+Complete text reviews, with or without images, can stay in that PR's history: original inputs,
 her answers and their dated receipts, separated by repository and PR number.
 After a restart, she can retrieve the exact review.
-[Keep a mixed review](docs/batch-review.md#keep-a-mixed-review-in-the-prs-aml-history)
+[Keep a review](docs/batch-review.md#keep-a-text-review-in-the-prs-aml-history)
 
 She can compare two remembered reviews, file by file: where her verdict changed,
 where it held, and where the rule or model changed between visits.
