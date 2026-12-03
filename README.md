@@ -93,6 +93,11 @@ set -e
 ./build/jovovich-report batch.jsonl answers.jsonl
 ```
 
+For a PR, `build/jovovich-review` runs the whole cycle: exact Git snapshots,
+named rule, optional execution probes, her answer, learned signature and AML
+history with the previous review beside it. One command, one saved run.
+[Run a PR review](docs/batch-review.md#one-command-pr-review)
+
 Her English answer opens with **CONCERN** or **CLEAN** and quotes the rule and
 the patch. When two executions differ, the host can show her the required
 effect and what the new code actually did. In the recorded `draw.c` repair,
