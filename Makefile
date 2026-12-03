@@ -6,7 +6,7 @@ BLAS_FLAGS ?=
 BLAS_LIBS ?=
 
 .PHONY: all check clean native-deps
-all: build/check-receipts build/jovovich-replay build/review-demo build/jovovich build/jovovich-pack build/jovovich-report
+all: build/jovovich-review build/check-receipts build/jovovich-replay build/review-demo build/jovovich build/jovovich-pack build/jovovich-report
 
 build:
 	mkdir -p build
@@ -50,6 +50,9 @@ build/jovovich-pack: src/html_state.h src/visual_batch.c src/visual_batch.h src/
 
 build/jovovich-replay: src/visual_compare.c src/visual_compare.h src/visual_memory.c src/visual_memory.h src/snapshot_history.h src/snapshot_recall.h src/snapshot_compare.h src/snapshot_routes.h src/pr_history.c src/pr_history.h src/review_history.h src/hunk_trial.h src/git_snapshot.h src/git_command.h src/git_context.h src/replay.c src/batch.c src/process.h src/facts.c src/facts.h src/trace_gate.c src/trace_gate.h src/review.c src/review.h src/json.h src/report_json.h src/hash.h src/batch.h build/jovovich-pack | build
 	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core src/replay.c src/pr_history.c src/visual_compare.c src/visual_memory.c src/batch.c src/facts.c src/trace_gate.c src/review.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/sha256.c -lm -pthread -o $@
+
+build/jovovich-review: tools/review_pr.c src/pr_history.c src/pr_history.h src/review_history.h src/snapshot_history.h src/snapshot_recall.h src/snapshot_compare.h src/visual_compare.c src/visual_memory.c src/batch.c src/facts.c src/trace_gate.c src/review.c src/report_json.h src/json.h build/jovovich-pack build/jovovich-replay build/jovovich build/jovovich-report | build
+	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core tools/review_pr.c src/pr_history.c src/visual_compare.c src/visual_memory.c src/batch.c src/facts.c src/trace_gate.c src/review.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/sha256.c -lm -pthread -o $@
 
 build/jovovich-report: src/signature.c src/signature.h src/caption.c src/caption.h models/signature-head.f32 aml/signature-prompt.aml src/html_state.h src/visual_batch.c src/visual_batch.h src/visual_compare.c src/visual_compare.h src/visual_memory.c src/visual_memory.h src/pr_history.h src/pr_history.c src/review_history.h src/snapshot_history.h src/snapshot_recall.h src/snapshot_compare.h src/git_command.h src/report_findings.h src/process.h src/git_context.h src/model_manifest.h src/facts.c src/facts.h src/trace_gate.c src/trace_gate.h src/boundary_view.h src/boundary.h src/boundary.c src/report.c src/report_json.h src/batch.c src/batch.h src/review.c src/review.h src/json.h src/hash.h native-deps | build build/jovovich-replay
 	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core src/signature.c src/caption.c src/trace_gate.c src/boundary.c src/report.c src/visual_batch.c src/visual_compare.c src/visual_memory.c src/pr_history.c src/batch.c src/review.c src/facts.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/libnotorch_harness.a $(NOTORCH_ROOT)/libnotorch.a -lm -pthread $(BLAS_LIBS) -o $@
@@ -102,7 +105,7 @@ build/check-boundary: tests/check_boundary.c src/boundary.c src/boundary.h | bui
 build/check-corpus: tests/check_corpus.c src/report_json.h src/hash.h native-deps | build
 	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) tests/check_corpus.c $(NOTORCH_ROOT)/sha256.c -lm -o $@
 
-check: build/check-signature build/report-signature-fixture build/review-history-fixture build/visual-memory-fixture build/check-receipts build/check-prompt-tokens build/check-model-cancel build/check-model-bytes build/check-voice build/compare-comment-pairs build/jovovich-replay build/bench-review build/check-trace-gate build/score-run-selection build/score-traces build/trace-corpus build/check-boundary build/boundary-observations build/jovovich-readout build/review-demo build/check-review build/check-pipeline build/jovovich-pack build/check-git build/jovovich-report build/batch-fixture build/score-quality build/semantic-corpus build/check-corpus
+check: build/jovovich-review build/check-signature build/report-signature-fixture build/review-history-fixture build/visual-memory-fixture build/check-receipts build/check-prompt-tokens build/check-model-cancel build/check-model-bytes build/check-voice build/compare-comment-pairs build/jovovich-replay build/bench-review build/check-trace-gate build/score-run-selection build/score-traces build/trace-corpus build/check-boundary build/boundary-observations build/jovovich-readout build/review-demo build/check-review build/check-pipeline build/jovovich-pack build/check-git build/jovovich-report build/batch-fixture build/score-quality build/semantic-corpus build/check-corpus
 	./build/check-signature
 	python3 tests/check_signature_report.py
 	./build/check-model-cancel
@@ -127,6 +130,8 @@ check: build/check-signature build/report-signature-fixture build/review-history
 	python3 tests/check_mixed_history.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_mixed_history.py
 	python3 tests/check_text_history.py
+	python3 tests/check_review_command.py
+	GIT_DEFAULT_HASH=sha256 python3 tests/check_review_command.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_text_history.py
 	sh tests/check_counterexamples.sh
 	sh tests/check_findings.sh

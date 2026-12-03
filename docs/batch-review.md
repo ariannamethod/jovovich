@@ -26,6 +26,61 @@ Changed submodule pins are included even when the reviewed repository has
 use the short format with full old/new commit IDs, independent of
 `diff.submodule`. This captures the dependency pin change at its Git path.
 
+## One-command PR review
+
+`build/jovovich-review` connects the text-review stages and returns JSON. Run
+from the JOVOVICH root after `make`. The checkout must contain the PR's exact
+base and head commits. Supply GitHub metadata in `pr.json`, containing `number`,
+`url`, `createdAt`, `baseRefOid` and `headRefOid` (for example, export those fields
+with `gh pr view NUMBER --repo OWNER/REPO --json ...`). Full 40- or 64-character
+commit IDs are required; branch names and abbreviated IDs are refused.
+
+```sh
+mkdir -p memory
+./build/jovovich-review /path/to/repo OWNER/REPO pr.json memory output-rule \
+  model.gguf tokenizer.gguf run-001 --remember RULES.md 1 3 \
+  --probe src/output.c /absolute/path/to/driver 0 > review.json
+```
+
+The probe is optional and repeatable for different changed files. Each uses
+the existing [counterexample driver contract](counterexamples.md) to execute
+the exact base and head. Unselected files retain their packed bytes and still
+receive a model review. Duplicate or absent probe paths abort the run. The
+judge and signature generation run serially; signatures use the pinned original
+OneJev model and apply only to rows with selected execution evidence.
+
+Omit `--remember RULES.md 1 3` on later runs to recall `output-rule` from AML.
+Every run requires a new output directory. The previous observation is selected
+within the supplied repository and PR number. A new inference can add a new
+dated observation even when the code is unchanged.
+
+The directory retains `pr.json`, command arguments, `packed.jsonl`, the measured
+`batch.jsonl`, original `answers.jsonl`, per-stage stderr and process exit status.
+Only a completed report becomes `report.json`. On failure the command stops,
+returns nonzero and preserves `.partial` output; later stages do not run. An
+explicit `--remember` stores the rule during packing and survives later failures.
+The report validates all answers before writing a PR observation. If the final
+file or stdout write fails after the AML commit, the observation may already be
+saved; retrying the same answers retains its original identity and predecessor.
+
+Read a completed report without inference or any memory write:
+
+```sh
+./build/jovovich-review --show run-001
+```
+
+If reporting failed after inference, retry that stage using the retained files:
+
+```sh
+./build/jovovich-report run-001/batch.jsonl run-001/answers.jsonl --json \
+  --signature model.gguf tokenizer.gguf --memory memory \
+  --record-pr OWNER/REPO run-001/pr.json --compare-previous
+```
+
+This retries signature generation, while keeping the original judge answers.
+The command operates locally; GitHub metadata is supplied as input and the
+result is saved for the caller to publish.
+
 ## Add a learned signature
 
 For reports with verified paired execution traces, add the signature pass:
