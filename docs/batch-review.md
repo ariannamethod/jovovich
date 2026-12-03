@@ -206,6 +206,30 @@ boundary inference also keep their separate existing invocation.
 
 Without `--with-visual`, v1 manifest digests and text report bytes are unchanged.
 
+## Keep a text review in the PR's AML history
+
+Pack with a named rule using `--remember` or `--recall`. Ordinary text reviews
+can retain their complete original inputs and model answers in the PR journal:
+
+```sh
+mkdir -p review-memory
+gh pr view 7 --repo studio/east \
+  --json number,url,createdAt,baseRefOid,headRefOid > pr.json
+./build/jovovich-report batch.jsonl answers.jsonl \
+  --memory review-memory --record-pr studio/east pr.json \
+  --compare-previous > report.md
+./build/jovovich-replay history review-memory studio/east 7
+```
+
+The saved `evidence.review` uses `jovovich.text-review/1`, with zero visual
+counts. Add `--signature MODEL.gguf TOKENIZER.gguf` to generate the report's
+closing lines. Signatures stay in the published report; the journal keeps the
+original model answers and their inference clocks. Publishing the same answers
+with or without a signature identifies the same observation. Rule memory stays
+unchanged. Text reviews use the same transaction, limits, scope isolation and
+offline comparison commands described below. Execution/snapshot finding jobs
+continue to use their separate history path and do not accept `--compare-previous`.
+
 ## Keep a mixed review in the PR's AML history
 
 Pack with a named rule using `--remember` or `--recall` as above. To save the
@@ -241,7 +265,7 @@ Validation, capacity or persistence failure emits no report and leaves the
 previous checkpoint intact. Rule and visual checkpoints remain unchanged.
 
 History reading requires neither Git nor the model nor the visual journal.
-It validates each selected mixed observation against its saved evidence digest
+It validates each selected model observation against its saved evidence digest
 before emitting the history. A model-review-only history has status `reviewed`;
 deterministic execution findings retain `checked`. Model answers occupy
 `evidence.review`, with `evidence.findings` empty, and supply no snapshot
@@ -249,7 +273,7 @@ coverage. Existing execution and snapshot history queries keep their behavior.
 
 ### Compare two recorded reviews
 
-List the mixed reviews in one PR, then select two exact observation IDs:
+List the text and mixed reviews in one PR, then select two exact observation IDs:
 
 ```sh
 ./build/jovovich-replay reviews review-memory studio/east 7
@@ -257,7 +281,8 @@ List the mixed reviews in one PR, then select two exact observation IDs:
   --compare BEFORE_OBSERVATION_ID AFTER_OBSERVATION_ID
 ```
 
-The `jovovich.mixed-review-index/1` index gives each evidence SHA-256, its
+The existing `jovovich.mixed-review-index/1` format indexes both text and mixed
+receipts. It gives each evidence SHA-256, its
 one-based ordinal in the complete PR journal, batch ID, base/head revisions,
 rule receipt, publication clock and counts. Repeated evaluations of one head
 can therefore be selected individually. Execution-only entries retain their
@@ -296,7 +321,7 @@ and stored records retain their format.
 
 ### Bring the previous review into the report
 
-Add `--compare-previous` when recording a mixed review:
+Add `--compare-previous` when recording a text or mixed review. For a mixed review:
 
 ```sh
 ./build/jovovich-report batch.jsonl answers.jsonl \
@@ -307,22 +332,23 @@ Add `--compare-previous` when recording a mixed review:
 
 The report appends a **Since the previous review** section with the two
 observation IDs, journal positions, head revisions and a file-by-file table.
-The preceding mixed review is selected within this repository and PR by journal
+The preceding model review is selected within this repository and PR by journal
 insertion order. Execution-only entries retain their positions and are skipped.
 A changed rule, model, policy or review kind appears in the table; a missing
 path is marked **Not reviewed this time**.
 
 With `--json`, `review_observation` gives the current receipt's indexed identity
 and `review_comparison` contains the exact comparison returned by `replay reviews
---compare`, including both complete observations. The first mixed review has
-`review_comparison: null` and Markdown explicitly reports no earlier mixed review.
+--compare`, including both complete observations. The first model review has
+`review_comparison: null` and Markdown explicitly reports no earlier review.
 
 Selection, comparison and journal publication share the writer lock. The whole
 report is rendered and checked before committing. A failed comparison, report
 write or checkpoint save publishes no report; a failed render or comparison
 leaves the journal intact. A retry of an existing observation uses its original
 predecessor and clock, even after later reviews arrive. The flag requires
-`--with-visual`, `--memory` and `--record-pr`. Reports without it retain their bytes.
+`--memory` and `--record-pr`; mixed batches also require `--with-visual`.
+Reports without it retain their bytes.
 
 ## Include verified findings in the PR comment
 

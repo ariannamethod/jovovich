@@ -161,10 +161,10 @@ static int verify_html(input *inputs,int count) {
 
 /* The same receipt is stored for JSON and Markdown publication. Inputs retain
  * exact Git evidence; answers retain the actual model and observation clocks. */
-static char *mixed_review(const input inputs[],char *const answers[],int count,int concern,
+static char *model_review(const input inputs[],char *const answers[],int count,int concern,
                           int visual_count,int visual_concerns,const char *verdict) {
     char *data=NULL;size_t size=0;FILE *out=open_memstream(&data,&size);if(!out)return NULL;
-    fputs("{\"schema\":\"jovovich.mixed-review/1\",\"summary\":{",out);json_field(out,"verdict",verdict);
+    fprintf(out,"{\"schema\":\"jovovich.%s-review/1\",\"summary\":{",visual_count?"mixed":"text");json_field(out,"verdict",verdict);
     fprintf(out,",\"reviewed_files\":%d,\"concern_files\":%d,\"clean_files\":%d},"
                 "\"visual_summary\":{\"reviewed_files\":%d,\"concern_files\":%d,\"clean_files\":%d},\"files\":[",
             count,concern,count-concern,visual_count,visual_concerns,visual_count-visual_concerns);
@@ -209,7 +209,7 @@ int main(int argc,char **argv) {
         if (jov_pr_read(&pr,opts.pr_scope,opts.pr_metadata,inputs[0].origin[0],inputs[0].origin[1],inputs[0].fact,NULL))goto done;
         if(visual_count) {
             if(strcasecmp(pr.repository,opts.visual_scope) || atoi(pr.number)!=opts.visual_pr)goto done;
-        } else if(!(opts.archive=tmpfile()) || fcntl(fileno(opts.archive),F_SETFD,FD_CLOEXEC)<0)goto done;
+        } else if(opts.count && (!(opts.archive=tmpfile()) || fcntl(fileno(opts.archive),F_SETFD,FD_CLOEXEC)<0))goto done;
     }
     total=0;
     int checked_runs=0,failed_runs=0;
@@ -350,8 +350,8 @@ int main(int argc,char **argv) {
     if(ferror(out) || (!opts.compare_previous && fseek(out,0,SEEK_SET)))goto done;
     if (opts.archive && (!opts.coverage || ferror(opts.archive) ||
         jov_pr_record(opts.memory,&pr,inputs[0].fact,digest,inputs[0].origin[0],inputs[0].origin[1],opts.archive,opts.coverage))) goto done;
-    if(visual_count && opts.pr_metadata) {
-        char *saved=mixed_review(inputs,results,count,concern,visual_count,visual_concerns,verdict);
+    if(!opts.count && opts.pr_metadata) {
+        char *saved=model_review(inputs,results,count,concern,visual_count,visual_concerns,verdict);
         int failed=!saved || (opts.compare_previous ?
             jov_pr_record_review_report(opts.memory,&pr,inputs[0].fact,digest,
                                        inputs[0].origin[0],inputs[0].origin[1],saved,out,json) :

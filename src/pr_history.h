@@ -22,10 +22,10 @@ int jov_pr_prepare_landing(const char *directory, jov_pr *pr, const char *repo, 
 /* The caller has completed Git and driver verification for every emitted finding. */
 int jov_pr_record(const char *directory, const jov_pr *pr, const jov_fact *fact,
                   const char *batch, const char *base, const char *head, FILE *findings, const char *coverage);
-/* Store an authenticated mixed model review, preserving each input and answer. */
+/* Store an authenticated model review, preserving each input and answer. */
 int jov_pr_record_review(const char *directory, const jov_pr *pr, const jov_fact *fact,
                          const char *batch, const char *base, const char *head, const char *review);
-/* Append comparison with this observation's preceding mixed review to a staged
+/* Append comparison with this observation's preceding model review to a staged
  * report. Finish/rewind the report before committing under the same writer lock. */
 int jov_pr_record_review_report(const char *directory, const jov_pr *pr, const jov_fact *fact,
                                 const char *batch, const char *base, const char *head, const char *review,
@@ -37,7 +37,7 @@ int jov_pr_recall_snapshots(FILE *out, int json, const char *directory, const jo
 /* A missing number lists checked PRs in the selected repository. */
 int jov_pr_history(const char *directory, const char *scope, const char *number, const char *head,
                    const char *checkout, const char *file);
-/* List immutable mixed-review IDs or compare two records in journal order. */
+/* List immutable model-review IDs or compare two records in journal order. */
 int jov_pr_reviews(const char *directory, const char *scope, const char *number,
                    const char *before_id, const char *after_id);
 /* Record or check a spore fingerprint against one verified observation. */

@@ -126,6 +126,8 @@ check: build/check-signature build/report-signature-fixture build/review-history
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_html_state.py
 	python3 tests/check_mixed_history.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_mixed_history.py
+	python3 tests/check_text_history.py
+	GIT_DEFAULT_HASH=sha256 python3 tests/check_text_history.py
 	sh tests/check_counterexamples.sh
 	sh tests/check_findings.sh
 	sh tests/check_snapshot_history.sh

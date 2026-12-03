@@ -218,7 +218,8 @@ static int record_review(const char *directory, const jov_pr *pr, const jov_fact
                          const char *batch, const char *base, const char *head, const char *review, FILE *report, int json) {
     const char *end=review?report_json_end(review,0):NULL;
     if(!fact || *pr->landing.commit || !end || *nj_ws(end) || strlen(review)>AM_MAX_STRING_BYTES ||
-       !nj_is(nj_get(review,"schema"),"jovovich.mixed-review/1"))return 1;
+       (!nj_is(nj_get(review,"schema"),"jovovich.mixed-review/1") &&
+        !nj_is(nj_get(review,"schema"),"jovovich.text-review/1")))return 1;
     return record(directory,pr,fact,batch,base,head,NULL,NULL,review,report,json);
 }
 

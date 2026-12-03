@@ -100,7 +100,8 @@ def check_report_comparisons(report, replay, work, visual, cases):
         for markdown in (False,True):publish(updated,markdown,ok=False)
         assert snapshots()==stable
     malformed=copy.deepcopy(first_row);malformed['evidence']['review']['summary']['reviewed_files']=99
-    for rows in ([malformed],[first_row,first_row]):
+    wrong_schema=copy.deepcopy(first_row);wrong_schema['evidence']['review']['schema']='jovovich.text-review/1'
+    for rows in ([malformed],[wrong_schema],[first_row,first_row]):
         store(rows);stable=snapshots();publish(updated,ok=False);assert snapshots()==stable
 
     def limited(limit,commit_failure):
