@@ -141,6 +141,40 @@ done:
 
 typedef struct { const char *file, *driver, *mode; int used; } probe;
 
+/* A mixed manifest includes image siblings. Probe the selected text change as
+ * a standalone Git input, then attach only its trace to the original batch row.
+ * Packing and reporting retain the complete mixed-manifest validation. */
+static char *probe_input(const char *row, int mixed) {
+    if (!mixed) return strdup(row);
+    const char *keys[] = {"id", "file", "context", "rule_excerpt", "change_excerpt", "source", "fact"};
+    char *result = malloc(strlen(row) + 128), *p = result;
+    if (!result) return NULL;
+    *p++ = '{';
+    for (int i = 0; i < 7; i++) {
+        const char *value = nj_get(row, keys[i]), *end = value ? report_json_end(value, 0) : NULL;
+        if (!end) { if (i == 6 && !value) continue; free(result); return NULL; }
+        if (i) *p++ = ',';
+        p += sprintf(p, "\"%s\":", keys[i]);
+        size_t n = (size_t)(end - value); memcpy(p, value, n); p += n;
+    }
+    memcpy(p, "}\n", 3); return result;
+}
+
+static char *with_probe_trace(const char *row, const char *measured) {
+    const char *end = report_json_end(row, 0), *trace = nj_get(measured, "trace_evidence");
+    const char *stop = trace ? report_json_end(trace, 0) : NULL;
+    const char key[] = ",\"trace_evidence\":";
+    if (!end || nj_get(row, "trace_evidence") || !stop || *trace != '{') return NULL;
+    size_t original = strlen(row), n = (size_t)(stop - trace), prefix = (size_t)(end - row - 1);
+    if (n > 1048576u || original + n + sizeof(key) - 1 > 1048576u) return NULL;
+    char *result = malloc(original + n + sizeof(key));
+    if (!result) return NULL;
+    memcpy(result, row, prefix); memcpy(result + prefix, key, sizeof(key) - 1);
+    memcpy(result + prefix + sizeof(key) - 1, trace, n);
+    strcpy(result + prefix + sizeof(key) - 1 + n, row + prefix);
+    return result;
+}
+
 static int measure(const char *dir, const char *repo, probe probes[], int count) {
     char *packed = path(dir, "packed.jsonl"), *batch = path(dir, "batch.jsonl");
     char *pending = path(dir, "batch.jsonl.partial");
@@ -154,21 +188,31 @@ static int measure(const char *dir, const char *repo, probe probes[], int count)
         if (++rows > JOV_BATCH_MAX_FILES) bad = 1;
         for (int i = 0; !bad && i < count; i++) {
             if (!nj_is(nj_get(row, "file"), probes[i].file)) continue;
+            if (nj_get(row, "visual_request")) {
+                fputs("Execution probes require a text path.\n", stderr); bad = 1; break;
+            }
             char stem[64];
             snprintf(stem, sizeof(stem), "probe-%02d.input.jsonl", i + 1);
             char *single = path(dir, stem);
             snprintf(stem, sizeof(stem), "probe-%02d.jsonl", i + 1);
             char *result = path(dir, stem);
             const char *args[] = {"./build/jovovich-replay", "probe", repo, probes[i].driver, probes[i].mode, NULL};
-            if (probes[i].used++ || !single || !result || save(single, row) ||
+            int mixed = nj_is(nj_get(nj_get(row, "batch"), "schema"), "jovovich.git-batch/2");
+            char *input = probe_input(row, mixed);
+            if (probes[i].used++ || !single || !result || !input || save(single, input) ||
                 stage(dir, stem, single, args, 1048576u)) bad = 1;
             if (!bad) {
                 char *next = load(result, 1048576u);
                 const char *end = next ? report_json_end(next, 0) : NULL;
                 if (!end || *nj_ws(end)) { free(next); bad = 1; }
-                else { free(row); row = next; }
+                else {
+                    char *merged = mixed ? with_probe_trace(row, next) : next;
+                    if (mixed) free(next);
+                    if (!merged) bad = 1;
+                    else { free(row); row = merged; }
+                }
             }
-            free(single); free(result);
+            free(input); free(single); free(result);
         }
         size_t n = strlen(row);
         if (n > JOV_BATCH_MAX_BYTES - written || (!bad && fwrite(row, 1, n, out) != n)) bad = 1;
@@ -219,8 +263,11 @@ int main(int argc, char **argv) {
     if (argc < 9) goto usage;
     probe probes[JOV_BATCH_MAX_FILES] = {{0}};
     int count = 0;
-    const char *rules = NULL, *first = NULL, *last = NULL;
+    const char *rules = NULL, *first = NULL, *last = NULL, *visual_memory = NULL, *visual_requests = NULL;
     for (int i = 9; i < argc;) {
+        if (!strcmp(argv[i], "--with-visual") && !visual_memory && i + 2 < argc) {
+            visual_memory = argv[i+1]; visual_requests = argv[i+2]; i += 3; continue;
+        }
         if (i + 3 >= argc) goto usage;
         if (!strcmp(argv[i], "--remember") && !rules) {
             rules = argv[i+1]; first = argv[i+2]; last = argv[i+3];
@@ -237,6 +284,7 @@ int main(int argc, char **argv) {
     const char *repo = argv[1], *scope = argv[2], *memory = argv[4], *key = argv[5], *dir = argv[8];
     char *meta = load(argv[3], 8192), *base = NULL, *head = NULL;
     char *metadata = path(dir, "pr.json"), *batch = path(dir, "batch.jsonl"), *answers = path(dir, "answers.jsonl");
+    char *requests = visual_memory ? path(dir, "visual-requests.jsonl") : NULL;
     int bad = 1;
     const char *end = meta ? report_json_end(meta, 0) : NULL;
     if (!end || *nj_ws(end) || !metadata || !batch || !answers) goto done;
@@ -249,6 +297,11 @@ int main(int argc, char **argv) {
     if (jov_pr_read(&pr, scope, metadata, base, head, &fact, NULL)) {
         fputs("Invalid PR metadata or repository scope.\n", stderr); goto done;
     }
+    if (visual_memory) {
+        char *data = load(visual_requests, JOV_BATCH_MAX_BYTES);
+        int invalid = !requests || !data || save(requests, data);
+        free(data); if (invalid) goto done;
+    }
     char *request = path(dir, "request.json");
     FILE *f = request ? create(request) : NULL;
     free(request);
@@ -257,22 +310,31 @@ int main(int argc, char **argv) {
     if (fclose(f)) goto done;
     struct sigaction action = {0}; action.sa_handler = cancel; sigemptyset(&action.sa_mask);
     if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) || sigaction(SIGHUP, &action, NULL)) goto done;
-    const char *pack[] = {"./build/jovovich-pack", rules ? "--remember" : "--recall", memory,
-                         scope, key, "--all", repo, base, head, rules, first, last, NULL};
+    const char *pack[19] = {"./build/jovovich-pack", rules ? "--remember" : "--recall", memory, scope, key};
+    int np = 5;
+    if (visual_memory) {
+        pack[np++] = "--with-visual"; pack[np++] = visual_memory;
+        pack[np++] = scope; pack[np++] = pr.number; pack[np++] = requests;
+    }
+    pack[np++] = "--all"; pack[np++] = repo; pack[np++] = base; pack[np++] = head;
+    if (rules) { pack[np++] = rules; pack[np++] = first; pack[np++] = last; }
+    pack[np] = NULL;
     if (stage(dir, "packed.jsonl", NULL, pack, JOV_BATCH_MAX_BYTES) || measure(dir, repo, probes, count)) goto done;
-    const char *judge[] = {"./build/jovovich", argv[6], argv[7], "--json", NULL};
+    const char *judge[] = {"./build/jovovich", argv[6], argv[7], "--json", visual_memory ? "--with-visual" : NULL, visual_memory, NULL};
     if (stage(dir, "answers.jsonl", batch, judge, JOV_BATCH_MAX_BYTES)) goto done;
     const char *report[] = {"./build/jovovich-report", batch, answers, "--json", "--signature", argv[6], argv[7],
-                           "--memory", memory, "--record-pr", scope, metadata, "--compare-previous", NULL};
+                           "--memory", memory, "--record-pr", scope, metadata, "--compare-previous",
+                           visual_memory ? "--with-visual" : NULL, visual_memory, scope, pr.number, NULL};
     if (stage(dir, "report.json", NULL, report, REPORT_LIMIT)) goto done;
     bad = cancelled || show(dir);
 done:
     if (bad) fprintf(stderr, "Review incomplete. Existing artifacts are retained in %s.\n", dir);
-    free(meta); free(base); free(head); free(metadata); free(batch); free(answers);
+    free(meta); free(base); free(head); free(metadata); free(batch); free(answers); free(requests);
     return bad ? 1 : 0;
 usage:
     fputs("Usage: jovovich-review CHECKOUT OWNER/REPO PR.json MEMORY RULE_KEY MODEL TOKENIZER NEW_RUN_DIR\n"
           "       [--remember RULES_PATH FIRST LAST] [--probe FILE DRIVER MODE]...\n"
+          "       [--with-visual VISUAL_MEMORY COMPARISONS.jsonl]\n"
           "       jovovich-review --show RUN_DIR [--html]\n"
           "Run from the Jovovich root. Without --remember, recall the named rule. Output is JSON.\n", stderr);
     return 2;

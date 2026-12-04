@@ -96,6 +96,8 @@ set -e
 For a PR, `build/jovovich-review` runs the whole cycle: exact Git snapshots,
 named rule, optional execution probes, her answer, learned signature and AML
 history with the previous review beside it. One command, one saved run.
+Add `--with-visual VISUAL_MEMORY COMPARISONS.jsonl` to include committed images
+and the complete HTML alongside text changes in that same run.
 [Run a PR review](docs/batch-review.md#one-command-pr-review)
 
 Her English answer opens with **CONCERN** or **CLEAN** and quotes the rule and

@@ -134,8 +134,10 @@ check: build/jovovich-view build/jovovich-review build/check-signature build/rep
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_mixed_history.py
 	python3 tests/check_text_history.py
 	python3 tests/check_review_command.py
+	python3 tests/check_mixed_command.py
 	python3 tests/check_report_html.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_review_command.py
+	GIT_DEFAULT_HASH=sha256 python3 tests/check_mixed_command.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_text_history.py
 	sh tests/check_counterexamples.sh
 	sh tests/check_findings.sh
