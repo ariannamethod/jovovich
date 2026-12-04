@@ -49,6 +49,29 @@ receive a model review. Duplicate or absent probe paths abort the run. The
 judge and signature generation run serially; signatures use the pinned original
 OneJev model and apply only to rows with selected execution evidence.
 
+For a mixed text/HTML/image PR, add the visual journal and a JSONL file of
+[comparison requests](fact-memory.md#compare-a-visual-change):
+
+```sh
+./build/jovovich-review /path/to/repo OWNER/REPO pr.json memory button-rule \
+  model.gguf tokenizer.gguf run-002 --remember RULES.md 1 3 \
+  --with-visual visual-memory comparisons.jsonl > review.json
+```
+
+The requests select existing before/after image observations. The command
+copies their exact input bytes to `run-002/visual-requests.jsonl`, then passes
+the repository and PR number from its validated metadata through packing,
+inference and reporting. Every changed binary image needs one comparison tied
+to that path and exact commit pair. The existing
+[mixed-review rules](#combine-text-and-visual-reviews) apply, including the full
+committed HTML view and image-only changes. Visual observations stay unchanged;
+the complete review and its predecessor are recorded in the PR journal.
+
+`--probe` also works on text and HTML paths in a mixed PR. It verifies and
+measures that text change independently, then attaches its execution trace to
+the original mixed row. Reporting checks the complete manifest, HTML state and
+visual receipts together. A probe targeting an image path stops the run.
+
 Omit `--remember RULES.md 1 3` on later runs to recall `output-rule` from AML.
 Every run requires a new output directory. The previous observation is selected
 within the supplied repository and PR number. A new inference can add a new
@@ -98,6 +121,8 @@ If reporting failed after inference, retry that stage using the retained files:
 ```
 
 This retries signature generation, while keeping the original judge answers.
+For a mixed run, also pass `--with-visual visual-memory OWNER/REPO NUMBER` to
+the report command, using the original visual journal and PR scope.
 The command operates locally; GitHub metadata is supplied as input and the
 result is saved for the caller to publish.
 
