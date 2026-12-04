@@ -11,7 +11,7 @@ from check_visual_batch import ROOT, encode
 from check_visual_memory import digest, synthetic
 
 
-def exercise(work):
+def exercise(work, profile=False):
     repo, memory, visual, app = (work / n for n in ('repo', 'memory', 'visual memory', 'app'))
     for p in (repo, memory, visual, app, app / 'build'): p.mkdir()
     for name in ('aml', 'models'): (app / name).symlink_to(ROOT / name)
@@ -92,8 +92,17 @@ else:
     print(json.dumps('Save' if 'puts("Save")' in source or '<button>Save</button>' in source else 'Delete'))
 ''')
     driver.chmod(0o755)
+    config = work / 'profile.json'
+    config.write_text(encode(dict(schema='jovovich.repository-profile/1',repository='fixture/east',
+        checkout=str(repo),memory=str(memory),model=str(model),tokenizer=str(model),visual_memory=str(visual),
+        rule=dict(key='output-rule',path='RULES.md',first=1,last=1),
+        probes=[dict(file=f,driver=str(driver),mode=0) for f in ('z.c','panel.html',image_path)])))
 
     def args(name, remember=False, probe=True):
+        if profile:
+            return [ROOT/'build/jovovich-review','--profile',config,metadata,work/name,
+                    '--with-visual',requests,*(['--remember'] if remember else []),
+                    *(['--probe','z.c','--probe','panel.html'] if probe else [])]
         return [ROOT / 'build/jovovich-review', repo, 'fixture/east', metadata, memory, 'output-rule', model, model, work / name,
                 '--with-visual', visual, requests, *(['--remember','RULES.md',1,1] if remember else []),
                 *(['--probe','z.c',driver,0,'--probe','panel.html',driver,0] if probe else [])]
@@ -134,7 +143,8 @@ else:
         assert not (work/f'bad-{i}/answers.jsonl.command.json').exists()
         assert calls() == n and snapshots() == stable
     requests.write_text(encode(request)+'\n')
-    for name, extra in (('duplicate-option',['--with-visual',visual,requests]),('image-probe',['--probe',image_path,driver,0])):
+    for name, extra in (('duplicate-option',['--with-visual',*([requests] if profile else [visual,requests])]),
+                        ('image-probe',['--probe',image_path,*([] if profile else [driver,0])])):
         run([*args(name),*extra],ok=False)
         assert calls() == n and snapshots() == stable
     metadata.write_text(encode(meta | {'number':8,'url':'https://github.com/fixture/east/pull/8'}))
@@ -155,4 +165,5 @@ else:
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='jov-mixed-command-') as tmp: exercise(Path(tmp))
+    import sys
+    with tempfile.TemporaryDirectory(prefix='jov-mixed-command-') as tmp: exercise(Path(tmp), profile='--profile' in sys.argv)

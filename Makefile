@@ -54,8 +54,8 @@ build/jovovich-replay: src/visual_compare.c src/visual_compare.h src/visual_memo
 build/jovovich-view: tools/view_review.c src/report_html.c src/report_html.h src/report_style.h src/report_json.h $(NOTORCH_ROOT)/tools/narrow_json.h | build
 	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) tools/view_review.c src/report_html.c -lm -o $@
 
-build/jovovich-review: src/report_html.c src/report_html.h src/report_style.h tools/review_pr.c src/pr_history.c src/pr_history.h src/review_history.h src/snapshot_history.h src/snapshot_recall.h src/snapshot_compare.h src/visual_compare.c src/visual_memory.c src/batch.c src/facts.c src/trace_gate.c src/review.c src/report_json.h src/json.h build/jovovich-pack build/jovovich-replay build/jovovich build/jovovich-report | build
-	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core tools/review_pr.c src/report_html.c src/pr_history.c src/visual_compare.c src/visual_memory.c src/batch.c src/facts.c src/trace_gate.c src/review.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/sha256.c -lm -pthread -o $@
+build/jovovich-review: src/review_profile.c src/review_profile.h src/report_html.c src/report_html.h src/report_style.h tools/review_pr.c src/pr_history.c src/pr_history.h src/review_history.h src/snapshot_history.h src/snapshot_recall.h src/snapshot_compare.h src/visual_compare.c src/visual_memory.c src/batch.c src/facts.c src/trace_gate.c src/review.c src/report_json.h src/json.h build/jovovich-pack build/jovovich-replay build/jovovich build/jovovich-report | build
+	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core tools/review_pr.c src/review_profile.c src/report_html.c src/pr_history.c src/visual_compare.c src/visual_memory.c src/batch.c src/facts.c src/trace_gate.c src/review.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/sha256.c -lm -pthread -o $@
 
 build/jovovich-report: src/signature.c src/signature.h src/caption.c src/caption.h models/signature-head.f32 aml/signature-prompt.aml src/html_state.h src/visual_batch.c src/visual_batch.h src/visual_compare.c src/visual_compare.h src/visual_memory.c src/visual_memory.h src/pr_history.h src/pr_history.c src/review_history.h src/snapshot_history.h src/snapshot_recall.h src/snapshot_compare.h src/git_command.h src/report_findings.h src/process.h src/git_context.h src/model_manifest.h src/facts.c src/facts.h src/trace_gate.c src/trace_gate.h src/boundary_view.h src/boundary.h src/boundary.c src/report.c src/report_json.h src/batch.c src/batch.h src/review.c src/review.h src/json.h src/hash.h native-deps | build build/jovovich-replay
 	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core src/signature.c src/caption.c src/trace_gate.c src/boundary.c src/report.c src/visual_batch.c src/visual_compare.c src/visual_memory.c src/pr_history.c src/batch.c src/review.c src/facts.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/libnotorch_harness.a $(NOTORCH_ROOT)/libnotorch.a -lm -pthread $(BLAS_LIBS) -o $@
@@ -135,9 +135,13 @@ check: build/jovovich-view build/jovovich-review build/check-signature build/rep
 	python3 tests/check_text_history.py
 	python3 tests/check_review_command.py
 	python3 tests/check_mixed_command.py
+	python3 tests/check_profiles.py
+	python3 tests/check_mixed_command.py --profile
 	python3 tests/check_report_html.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_review_command.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_mixed_command.py
+	GIT_DEFAULT_HASH=sha256 python3 tests/check_profiles.py
+	GIT_DEFAULT_HASH=sha256 python3 tests/check_mixed_command.py --profile
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_text_history.py
 	sh tests/check_counterexamples.sh
 	sh tests/check_findings.sh

@@ -126,6 +126,55 @@ the report command, using the original visual journal and PR scope.
 The command operates locally; GitHub metadata is supplied as input and the
 result is saved for the caller to publish.
 
+### Save a repository profile
+
+Keep the checkout, journals, weights, rule and probe drivers in an explicit
+local JSON file. For example, `profiles/render.json`:
+
+```json
+{
+  "schema": "jovovich.repository-profile/1",
+  "repository": "studio/render",
+  "checkout": "../../render",
+  "memory": "../memory",
+  "model": "../weights/jovovich.gguf",
+  "tokenizer": "../weights/tokenizer.gguf",
+  "rule": {"key": "output-rule", "path": "RULES.md", "first": 1, "last": 3},
+  "probes": [{"file": "src/output.c", "driver": "../drivers/output", "mode": 0}]
+}
+```
+
+Create the memory directory, then run from the JOVOVICH root:
+
+```sh
+./build/jovovich-review --profile profiles/render.json pr.json run-001 \
+  --remember --probe src/output.c > review.json
+./build/jovovich-review --profile profiles/render.json next-pr.json run-002 \
+  --probe src/output.c > next-review.json
+```
+
+`--remember` uses the saved rule path and inclusive line range. Omit it to
+recall that rule from AML. `--probe FILE` selects a configured driver and mode;
+unselected drivers are not executed. Selected paths must appear in this PR.
+`probes` is optional and accepts up to 64 distinct paths. To review images, add
+`"visual_memory": "../visual-memory"` to the profile and pass
+`--with-visual comparisons.jsonl` for that run.
+
+Relative filesystem paths in the profile are based on the real profile file's
+directory (also when opened through a symlink). Rule and probe file paths are
+Git paths, preserved literally. PR metadata, output directories and comparison
+request filenames on the command line remain relative to the calling directory.
+The profile is explicitly selected on each invocation; there is no config
+discovery or shell expansion. Unknown fields, duplicate keys, invalid types,
+duplicate probes and unknown options are refused. Profiles are limited to 64 KiB.
+
+The existing command still validates the profile's repository against the PR
+URL and exact Git commits. Different profiles can share a memory directory;
+rule facts and PR history remain separated by repository. Each run captures
+the exact profile bytes in `profile.json`, the original invocation in
+`profile-request.json`, and the expanded ordinary command in `request.json`.
+Later edits to the source profile do not change the active run or its saved view.
+
 ## Add a learned signature
 
 For reports with verified paired execution traces, add the signature pass:
