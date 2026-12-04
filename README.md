@@ -107,12 +107,19 @@ Her vote was **CLEAN 69.0% · CONCERN 31.0%**.
 
 The rule says **Save**. Replace **Delete** with **Save**: **CLEAN 71.4%**.
 Put **Delete** back: **CONCERN 61.6%**. She reviews the committed images
-alongside the HTML, too.
+alongside the HTML, too. [Recorded visual trial](https://github.com/ariannamethod/jovovich/pull/79)
 
-![Two recorded JOVOVICH reviews: the Save repair is CLEAN; the Delete regression is CONCERN.](docs/review-examples.png)
+Open a saved review without running the model again:
 
-Excerpts from the native CLI reports in [PR #79](https://github.com/ariannamethod/jovovich/pull/79),
-with the original scores and Git revisions.
+```sh
+./build/jovovich-review --show run-001 --html > review.html
+```
+
+![JOVOVICH's saved review of npm/node-semver PR 867: CLEAN, the quoted rule, learned signature and collapsed evidence.](docs/review-examples.png)
+
+The actual browser view of the native [npm/node-semver #867](https://github.com/npm/node-semver/pull/867)
+run recorded in [PR #87](https://github.com/ariannamethod/jovovich/pull/87).
+One local HTML file. The diff, previous review and original JSON unfold when asked.
 
 ## Image decisions
 
