@@ -4,6 +4,7 @@
 #include "report_json.h"
 #include "json.h"
 #include "report_html.h"
+#include "review_profile.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -253,7 +254,7 @@ static int integer(const char *s, long long *n) {
     return errno || end == s || *end;
 }
 
-int main(int argc, char **argv) {
+static int review(int argc, char **argv, const char *profile, char **original) {
     if (argc == 3 && !strcmp(argv[1], "--show")) return show(argv[2]);
     if (argc == 4 && !strcmp(argv[1], "--show") && !strcmp(argv[3], "--html")) {
         char *report = path(argv[2], "report.json"), *metadata = path(argv[2], "pr.json");
@@ -297,6 +298,19 @@ int main(int argc, char **argv) {
     if (jov_pr_read(&pr, scope, metadata, base, head, &fact, NULL)) {
         fputs("Invalid PR metadata or repository scope.\n", stderr); goto done;
     }
+    if (profile) {
+        char *copy = path(dir, "profile.json"), *invocation = path(dir, "profile-request.json");
+        int invalid = !copy || !invocation || save(copy, profile);
+        FILE *record = invalid ? NULL : create(invocation);
+        if (!record) invalid = 1;
+        else {
+            args_json(record, (const char *const *)original); fputc('\n', record);
+            if (ferror(record) || fflush(record)) invalid = 1;
+            if (fclose(record)) invalid = 1;
+        }
+        free(copy); free(invocation);
+        if (invalid) goto done;
+    }
     if (visual_memory) {
         char *data = load(visual_requests, JOV_BATCH_MAX_BYTES);
         int invalid = !requests || !data || save(requests, data);
@@ -335,7 +349,23 @@ usage:
     fputs("Usage: jovovich-review CHECKOUT OWNER/REPO PR.json MEMORY RULE_KEY MODEL TOKENIZER NEW_RUN_DIR\n"
           "       [--remember RULES_PATH FIRST LAST] [--probe FILE DRIVER MODE]...\n"
           "       [--with-visual VISUAL_MEMORY COMPARISONS.jsonl]\n"
+          "       jovovich-review --profile PROFILE.json PR.json NEW_RUN_DIR\n"
+          "       [--remember] [--probe FILE]... [--with-visual COMPARISONS.jsonl]\n"
           "       jovovich-review --show RUN_DIR [--html]\n"
           "Run from the Jovovich root. Without --remember, recall the named rule. Output is JSON.\n", stderr);
     return 2;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--profile")) {
+        jov_review_profile profile;
+        if (jov_profile_expand(&profile, argc, argv)) {
+            fputs("Invalid repository profile or profile options.\n", stderr);
+            return 2;
+        }
+        int rc = review(profile.argc, profile.argv, profile.json, argv);
+        jov_profile_free(&profile);
+        return rc;
+    }
+    return review(argc, argv, NULL, NULL);
 }

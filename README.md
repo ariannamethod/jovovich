@@ -99,6 +99,8 @@ history with the previous review beside it. One command, one saved run.
 Add `--with-visual VISUAL_MEMORY COMPARISONS.jsonl` to include committed images
 and the complete HTML alongside text changes in that same run.
 [Run a PR review](docs/batch-review.md#one-command-pr-review)
+Save her checkout, rule and local paths in a
+[repository profile](docs/batch-review.md#save-a-repository-profile) for the next visit.
 
 Her English answer opens with **CONCERN** or **CLEAN** and quotes the rule and
 the patch. When two executions differ, the host can show her the required
