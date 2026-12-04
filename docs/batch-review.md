@@ -69,6 +69,26 @@ Read a completed report without inference or any memory write:
 ./build/jovovich-review --show run-001
 ```
 
+For a minimal local page, render that saved result as HTML:
+
+```sh
+./build/jovovich-review --show run-001 --html > review.html
+```
+
+Open `review.html` in a browser. The page carries its own styles and uses native
+disclosures for diffs, execution evidence, probabilities and the previous review.
+It needs no server, scripts, external fonts or network connection. Rendering
+reads the saved files; it performs no inference and writes no journal entries.
+
+`build/jovovich-view report.json [pr.json]` uses the same renderer for standalone
+text or mixed text/image reports. Optional PR metadata must match the report's
+repository and exact commit pair. The view checks its displayed summary, file
+decisions, signature associations and history fields before emitting HTML.
+Probability labels use one decimal place; the complete original JSON, including
+full precision, timestamps and hashes, remains available under **Complete source
+record**. Code, quoted rules and every other input string are rendered literally.
+Visual reports show the stored before/after image observations.
+
 If reporting failed after inference, retry that stage using the retained files:
 
 ```sh

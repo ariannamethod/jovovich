@@ -113,6 +113,9 @@ else:
     assert (memory / "rules.checkpoint").read_bytes() == saved_rules
     stable = snapshots(); n = calls()
     assert json.loads(run([ROOT / "build/jovovich-review", "--show", work / "first"])) == first
+    html = run([ROOT / "build/jovovich-review", "--show", work / "first", "--html"])
+    assert html.startswith(b"<!doctype html>") and b"fixture/east" in html and b"PR #7" in html
+    assert html == run([ROOT / "build/jovovich-view", work / "first/report.json", work / "first/pr.json"])
     run(args("first"), ok=False)
     assert calls() == n and snapshots() == stable
 

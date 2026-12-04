@@ -3,6 +3,7 @@
 #include "pr_history.h"
 #include "report_json.h"
 #include "json.h"
+#include "report_html.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -210,6 +211,11 @@ static int integer(const char *s, long long *n) {
 
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--show")) return show(argv[2]);
+    if (argc == 4 && !strcmp(argv[1], "--show") && !strcmp(argv[3], "--html")) {
+        char *report = path(argv[2], "report.json"), *metadata = path(argv[2], "pr.json");
+        int bad = !report || !metadata || jov_report_html_file(stdout, report, metadata);
+        free(report); free(metadata); return bad;
+    }
     if (argc < 9) goto usage;
     probe probes[JOV_BATCH_MAX_FILES] = {{0}};
     int count = 0;
@@ -267,7 +273,7 @@ done:
 usage:
     fputs("Usage: jovovich-review CHECKOUT OWNER/REPO PR.json MEMORY RULE_KEY MODEL TOKENIZER NEW_RUN_DIR\n"
           "       [--remember RULES_PATH FIRST LAST] [--probe FILE DRIVER MODE]...\n"
-          "       jovovich-review --show RUN_DIR\n"
+          "       jovovich-review --show RUN_DIR [--html]\n"
           "Run from the Jovovich root. Without --remember, recall the named rule. Output is JSON.\n", stderr);
     return 2;
 }
