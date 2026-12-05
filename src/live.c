@@ -62,6 +62,7 @@ static int forward_prompt(void *model,bpe_tokenizer *tok,const char *prompt,cons
     int *ids=malloc((len+1)*sizeof(*ids));if(!ids)return 1;
     int n=jov_framed_prompt_ids(tok,prompt,state,ids,(int)len+1);
     if (!n) fprintf(stderr,"Prompt uses text outside the native tokenizer coverage\n");
+    if (n>8192) fprintf(stderr,"Prompt has %d tokens; native input limit is 8192\n",n);
     kv_cache *kv=n>=1 && n<=8192 ? nt_arch_qwen35.kv_new(model,n) : NULL;
     int rc=kv?0:1;
     for(int pos=0;!rc && pos<n;pos+=32) {
