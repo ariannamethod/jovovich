@@ -126,6 +126,38 @@ the report command, using the original visual journal and PR scope.
 The command operates locally; GitHub metadata is supplied as input and the
 result is saved for the caller to publish.
 
+### Continue an interrupted review
+
+Run from the same JOVOVICH working directory as the original attempt:
+
+```sh
+./build/jovovich-review --resume run-001 run-001-retry > review.json
+```
+
+The destination must be new. The source attempt, including partial output and
+diagnostic files, stays untouched. `resume.json` records SHA-256 checksums of
+captured inputs and completed stages. Resume verifies and copies those files,
+then continues the existing pipeline. Completed probes and model answers are
+reused. If only reporting failed, it retries reporting with the exact saved
+answers; an already committed AML observation keeps its identity. A completed
+report can be copied without inference or journal writes.
+
+The captured PR metadata, expanded command, profile and image-comparison requests
+supply the resumed attempt. Their original input files may have moved or been
+edited. Filesystem paths in the saved command still refer to the original
+working directory. Git objects, drivers and model files are needed only by the
+stages that still have to execute. The saved rule and PR continue to pass the
+ordinary Git, scope and reporting checks.
+
+An active attempt is locked, including a model or driver left running after its
+parent exits. Missing, changed or symlinked checkpoint files stop resume before
+any stage runs. An unsealed output from an interrupted stage is kept in the
+source attempt and that stage runs again in the new one. A completed model
+output rejected by reporting remains the same evidence on retry.
+
+Resume requires the checkpoint emitted by this version. Earlier saved runs can
+still be viewed, or their reporting stage retried with the explicit command above.
+
 ### Save a repository profile
 
 Keep the checkout, journals, weights, rule and probe drivers in an explicit
