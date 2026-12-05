@@ -166,7 +166,9 @@ patches supply regression controls. The test executes both historical versions,
 keeps their outputs, checks the native verdicts, recalls their separate rules,
 and resumes a report failure after its AML observation has committed.
 
-Use a full clone with the native build and an explicit jq 1.8.1 executable:
+Use a full clone with the native build and an explicit jq 1.8.1 executable.
+Before inference, the test builds `build/batch-fixture` using the already built
+native libraries; the archived shell test needs that additional executable.
 
 ```sh
 python3 tests/check_repository_history.py --work /path/to/new-history-run \

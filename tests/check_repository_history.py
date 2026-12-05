@@ -71,6 +71,9 @@ def exercise(w,model,tokenizer,jq):
         return p.stdout
     def journals():return {p.name:p.read_bytes() for p in memory.glob('*.checkpoint')}
     def history():return json.loads(run([ROOT/'build/jovovich-replay','history',memory,SCOPE,72],'history'))['observations']
+    # The prerequisite native build supplies the libraries in the chosen backend.
+    # Build this test-only executable without reconfiguring those dependencies.
+    run(['make','-o','native-deps','build/batch-fixture'],'build-fixture')
     protocol={'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),
               'test_sha256':sha(__file__),
               'model_sha256':sha(model),'tokenizer_sha256':sha(tokenizer),'jq_sha256':sha(jq),
