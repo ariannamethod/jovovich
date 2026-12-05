@@ -101,6 +101,7 @@ and the complete HTML alongside text changes in that same run.
 [Run a PR review](docs/batch-review.md#one-command-pr-review)
 Save her checkout, rule and local paths in a
 [repository profile](docs/batch-review.md#save-a-repository-profile) for the next visit.
+If a run stops, [continue from its saved stages](docs/batch-review.md#continue-an-interrupted-review).
 
 Her English answer opens with **CONCERN** or **CLEAN** and quotes the rule and
 the patch. When two executions differ, the host can show her the required

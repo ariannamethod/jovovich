@@ -5,6 +5,7 @@
 #include "json.h"
 #include "report_html.h"
 #include "review_profile.h"
+#include "review_run.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -14,6 +15,7 @@
 
 #define REPORT_LIMIT (16u * JOV_BATCH_MAX_BYTES)
 static volatile sig_atomic_t active, cancelled;
+static jov_review_run run = {.lock = -1};
 
 static void cancel(int sig) {
     cancelled = sig;
@@ -69,6 +71,9 @@ static void args_json(FILE *f, const char *const args[]) {
  * filename. A separate process group also covers a driver's child processes. */
 static int stage(const char *dir, const char *name, const char *input,
                  const char *const args[], size_t limit) {
+    if (jov_run_has(&run, name)) {
+        fprintf(stderr, "Review reused: %s\n", name); return 0;
+    }
     char *final = path(dir, name), *partial = NULL, *err = NULL, *log = NULL;
     FILE *out = NULL, *record = NULL;
     int in = -1, errors = -1, pipefd[2] = {-1, -1}, status = -1, bad = 1;
@@ -135,6 +140,12 @@ done:
         if (fclose(record)) bad = 1;
     }
     if (!bad && rename(partial, final)) bad = 1;
+    if (!bad) {
+        char command[80], errors_name[80];
+        snprintf(command, sizeof(command), "%s.command.json", name);
+        snprintf(errors_name, sizeof(errors_name), "%s.stderr", name);
+        bad = jov_run_mark(&run, (const char *[]){name, command, errors_name, NULL});
+    }
     if (bad) fprintf(stderr, "Review stopped at %s; retained files in %s.\n", name, dir);
     free(final); free(partial); free(err); free(log);
     return bad;
@@ -177,6 +188,7 @@ static char *with_probe_trace(const char *row, const char *measured) {
 }
 
 static int measure(const char *dir, const char *repo, probe probes[], int count) {
+    if (jov_run_has(&run, "batch.jsonl")) return 0;
     char *packed = path(dir, "packed.jsonl"), *batch = path(dir, "batch.jsonl");
     char *pending = path(dir, "batch.jsonl.partial");
     FILE *in = packed ? fopen(packed, "rb") : NULL;
@@ -192,16 +204,23 @@ static int measure(const char *dir, const char *repo, probe probes[], int count)
             if (nj_get(row, "visual_request")) {
                 fputs("Execution probes require a text path.\n", stderr); bad = 1; break;
             }
-            char stem[64];
+            char stem[64], input_name[64];
             snprintf(stem, sizeof(stem), "probe-%02d.input.jsonl", i + 1);
+            strcpy(input_name, stem);
             char *single = path(dir, stem);
             snprintf(stem, sizeof(stem), "probe-%02d.jsonl", i + 1);
             char *result = path(dir, stem);
             const char *args[] = {"./build/jovovich-replay", "probe", repo, probes[i].driver, probes[i].mode, NULL};
             int mixed = nj_is(nj_get(nj_get(row, "batch"), "schema"), "jovovich.git-batch/2");
             char *input = probe_input(row, mixed);
-            if (probes[i].used++ || !single || !result || !input || save(single, input) ||
-                stage(dir, stem, single, args, 1048576u)) bad = 1;
+            if (probes[i].used++ || !single || !result || !input) bad = 1;
+            if (!bad && jov_run_has(&run, input_name)) {
+                char *captured = load(single, 1048576u);
+                bad = !captured || strcmp(input, captured); free(captured);
+            } else if (!bad) {
+                bad = save(single, input) || jov_run_mark(&run, (const char *[]){input_name, NULL});
+            }
+            if (!bad && stage(dir, stem, single, args, 1048576u)) bad = 1;
             if (!bad) {
                 char *next = load(result, 1048576u);
                 const char *end = next ? report_json_end(next, 0) : NULL;
@@ -228,6 +247,7 @@ static int measure(const char *dir, const char *repo, probe probes[], int count)
         if (fclose(out)) bad = 1;
     }
     if (!bad && rename(pending, batch)) bad = 1;
+    if (!bad) bad = jov_run_mark(&run, (const char *[]){"batch.jsonl", NULL});
     free(packed); free(batch); free(pending);
     return bad;
 }
@@ -254,7 +274,7 @@ static int integer(const char *s, long long *n) {
     return errno || end == s || *end;
 }
 
-static int review(int argc, char **argv, const char *profile, char **original) {
+static int review(int argc, char **argv, const char *profile, char **original, int resumed) {
     if (argc == 3 && !strcmp(argv[1], "--show")) return show(argv[2]);
     if (argc == 4 && !strcmp(argv[1], "--show") && !strcmp(argv[3], "--html")) {
         char *report = path(argv[2], "report.json"), *metadata = path(argv[2], "pr.json");
@@ -276,29 +296,31 @@ static int review(int argc, char **argv, const char *profile, char **original) {
             if (integer(first, &a) || integer(last, &b) || a < 1 || b < a || b > 2147483647) goto usage;
         } else if (!strcmp(argv[i], "--probe") && count < JOV_BATCH_MAX_FILES) {
             long long mode;
-            if (integer(argv[i+3], &mode) || mode < -2147483647LL-1 || mode > 2147483647 || access(argv[i+2], X_OK)) goto usage;
+            if (integer(argv[i+3], &mode) || mode < -2147483647LL-1 || mode > 2147483647 || (!resumed && access(argv[i+2], X_OK))) goto usage;
             for (int j = 0; j < count; j++) if (!strcmp(probes[j].file, argv[i+1])) goto usage;
             probes[count++] = (probe){argv[i+1], argv[i+2], argv[i+3], 0};
         } else goto usage;
         i += 4;
     }
     const char *repo = argv[1], *scope = argv[2], *memory = argv[4], *key = argv[5], *dir = argv[8];
-    char *meta = load(argv[3], 8192), *base = NULL, *head = NULL;
     char *metadata = path(dir, "pr.json"), *batch = path(dir, "batch.jsonl"), *answers = path(dir, "answers.jsonl");
+    char *meta = metadata ? load(resumed ? metadata : argv[3], 8192) : NULL, *base = NULL, *head = NULL;
     char *requests = visual_memory ? path(dir, "visual-requests.jsonl") : NULL;
     int bad = 1;
     const char *end = meta ? report_json_end(meta, 0) : NULL;
     if (!end || *nj_ws(end) || !metadata || !batch || !answers) goto done;
     base = nj_string(nj_get(meta, "baseRefOid")); head = nj_string(nj_get(meta, "headRefOid"));
     if (!sha(base) || !sha(head) || strlen(base) != strlen(head) ||
-        access(argv[6], R_OK) || access(argv[7], R_OK)) goto done;
-    if (mkdir(dir, 0700)) { fputs("Run directory must be new. Use --show to read a completed run.\n", stderr); goto done; }
-    if (save(metadata, meta)) goto done;
+        (!resumed && (access(argv[6], R_OK) || access(argv[7], R_OK)))) goto done;
+    if (!resumed) {
+        if (mkdir(dir, 0700)) { fputs("Run directory must be new. Use --show to read a completed run.\n", stderr); goto done; }
+        if (jov_run_begin(&run, dir) || save(metadata, meta)) goto done;
+    }
     jov_pr pr = {0}; jov_fact fact = {.repository = argv[2]};
     if (jov_pr_read(&pr, scope, metadata, base, head, &fact, NULL)) {
         fputs("Invalid PR metadata or repository scope.\n", stderr); goto done;
     }
-    if (profile) {
+    if (profile && !resumed) {
         char *copy = path(dir, "profile.json"), *invocation = path(dir, "profile-request.json");
         int invalid = !copy || !invocation || save(copy, profile);
         FILE *record = invalid ? NULL : create(invocation);
@@ -311,17 +333,24 @@ static int review(int argc, char **argv, const char *profile, char **original) {
         free(copy); free(invocation);
         if (invalid) goto done;
     }
-    if (visual_memory) {
+    if (visual_memory && !resumed) {
         char *data = load(visual_requests, JOV_BATCH_MAX_BYTES);
         int invalid = !requests || !data || save(requests, data);
         free(data); if (invalid) goto done;
     }
-    char *request = path(dir, "request.json");
-    FILE *f = request ? create(request) : NULL;
-    free(request);
-    if (!f) goto done;
-    args_json(f, (const char *const *)argv); fputc('\n', f);
-    if (fclose(f)) goto done;
+    if (!resumed) {
+        char *request = path(dir, "request.json");
+        FILE *f = request ? create(request) : NULL;
+        free(request);
+        if (!f) goto done;
+        args_json(f, (const char *const *)argv); fputc('\n', f);
+        if (fclose(f)) goto done;
+        const char *files[6] = {"pr.json", "request.json"}; int n = 2;
+        if (profile) { files[n++] = "profile.json"; files[n++] = "profile-request.json"; }
+        if (visual_memory) files[n++] = "visual-requests.jsonl";
+        files[n] = NULL;
+        if (jov_run_mark(&run, files)) goto done;
+    }
     struct sigaction action = {0}; action.sa_handler = cancel; sigemptyset(&action.sa_mask);
     if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) || sigaction(SIGHUP, &action, NULL)) goto done;
     const char *pack[19] = {"./build/jovovich-pack", rules ? "--remember" : "--recall", memory, scope, key};
@@ -351,21 +380,32 @@ usage:
           "       [--with-visual VISUAL_MEMORY COMPARISONS.jsonl]\n"
           "       jovovich-review --profile PROFILE.json PR.json NEW_RUN_DIR\n"
           "       [--remember] [--probe FILE]... [--with-visual COMPARISONS.jsonl]\n"
+          "       jovovich-review --resume RUN_DIR NEW_RUN_DIR\n"
           "       jovovich-review --show RUN_DIR [--html]\n"
           "Run from the Jovovich root. Without --remember, recall the named rule. Output is JSON.\n", stderr);
     return 2;
 }
 
 int main(int argc, char **argv) {
+    if (argc == 4 && !strcmp(argv[1], "--resume")) {
+        int saved_count = 0; char **saved = NULL;
+        int rc = jov_run_resume(&run, argv[2], argv[3], &saved_count, &saved);
+        if (rc) fputs("Cannot resume: checkpoint changed, incomplete, busy, or from another working directory.\n", stderr);
+        else rc = review(saved_count, saved, NULL, NULL, 1);
+        jov_run_args_free(saved_count, saved); jov_run_close(&run);
+        return rc ? 1 : 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "--profile")) {
         jov_review_profile profile;
         if (jov_profile_expand(&profile, argc, argv)) {
             fputs("Invalid repository profile or profile options.\n", stderr);
             return 2;
         }
-        int rc = review(profile.argc, profile.argv, profile.json, argv);
+        int rc = review(profile.argc, profile.argv, profile.json, argv, 0);
         jov_profile_free(&profile);
+        jov_run_close(&run);
         return rc;
     }
-    return review(argc, argv, NULL, NULL);
+    int rc = review(argc, argv, NULL, NULL, 0);
+    jov_run_close(&run); return rc;
 }
