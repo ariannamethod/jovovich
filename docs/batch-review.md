@@ -158,6 +158,29 @@ output rejected by reporting remains the same evidence on retry.
 Resume requires the checkpoint emitted by this version. Earlier saved runs can
 still be viewed, or their reporting stage retried with the explicit command above.
 
+The opt-in historical acceptance test runs the archived Git packer repair from
+[PR #46](https://github.com/ariannamethod/jovovich/pull/46) on `src/pack.c`, and the
+final corrective commit from [PR #72](https://github.com/ariannamethod/jovovich/pull/72)
+through the complete command. That commit changes one shell test. Exact reverse
+patches supply regression controls. The test executes both historical versions,
+keeps their outputs, checks the native verdicts, recalls their separate rules,
+and resumes a report failure after its AML observation has committed.
+
+Use a full clone with the native build and an explicit jq 1.8.1 executable.
+Before inference, the test builds `build/batch-fixture` using the already built
+native libraries; the archived shell test needs that additional executable.
+
+```sh
+python3 tests/check_repository_history.py --work /path/to/new-history-run \
+  --model /path/to/jovovich.gguf --tokenizer /path/to/tokenizer.gguf \
+  --jq /path/to/jq-1.8.1
+```
+
+Expected decisions, source commits and asset hashes are written before inference.
+The run retains its commands, answers, reports, probe output and journals. It also
+checks the explicit token-limit refusal using a large archived answer file from
+PR #46's full 21-path change.
+
 ### Save a repository profile
 
 Keep the checkout, journals, weights, rule and probe drivers in an explicit
