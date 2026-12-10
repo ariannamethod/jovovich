@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Exercise the real CLI with native BPE and an instrumented forward backend."""
+import hashlib
+import json
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+from check_visual_memory import image, synthetic
+
+ROOT = Path(__file__).resolve().parents[1]
+EXE = ROOT / 'build/preflight-fixture'
+
+
+def tokenizer(path):
+    # GPT byte alphabet, no merges: each ASCII byte is exactly one token.
+    points = list(range(33, 127)) + list(range(161, 173)) + list(range(174, 256))
+    points += list(range(256, 256 + 256 - len(points)))
+    def text(s):
+        b = s.encode(); return struct.pack('<Q', len(b)) + b
+    data = b'GGUF' + struct.pack('<IQQ', 3, 0, 1)
+    data += text('tokenizer.ggml.tokens') + struct.pack('<IIQ', 9, 8, 256)
+    data += b''.join(text(chr(p)) for p in points)
+    path.write_bytes(data)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        tok = Path(d) / 'tokens.gguf'; tokenizer(tok)
+        overhead = int(subprocess.check_output([EXE, '--overhead', tok], cwd=ROOT))
+        def row(n):
+            return dict(id='input', file='x', context='x' * n,
+                        rule_excerpt='x', change_excerpt='x')
+        def check(rows, ok, marker=None, args=('--json',), raw=None):
+            data = raw if raw is not None else b''.join((json.dumps(x)+'\n').encode() for x in rows)
+            p = subprocess.run([EXE, 'unused.gguf', tok, *args], input=data, cwd=ROOT, capture_output=True)
+            assert (p.returncode == 0) == ok, p.stderr
+            if ok:
+                assert b'SPY_FORWARD' in p.stderr
+                answers = [json.loads(s) for s in p.stdout.splitlines()]
+                assert len(answers) == len(rows)
+                for line, answer in zip(data.splitlines(keepends=True), answers):
+                    assert answer.get('execution', answer)['input_sha256'] == hashlib.sha256(line).hexdigest()
+            else:
+                assert not p.stdout and b'SPY_FORWARD' not in p.stderr and b'SPY_CACHE' not in p.stderr, p.stderr
+                if marker: assert marker.encode() in p.stderr, p.stderr
+            return p
+        check([row(8192-overhead)], True)
+        for position in range(3):
+            rows = [row(10), row(10)]
+            rows.insert(position, row(8193-overhead))
+            check(rows, False, f'Preflight failed at input row {position+1}')
+        check([row(10), row(8193-overhead)], False, 'Prompt has 8193 tokens')
+        check([row(10)], True, raw=('  '+json.dumps(row(10))+'  ').encode())
+        check([], False, raw=(json.dumps(row(10))+'\n{broken}\n').encode())
+        check([], False, raw=(json.dumps(row(10))+'\n').encode()+b'\0')
+        check([], False, raw=b'')
+        select = dict(id='select', metric='sequence', first_body='a();', second_body='b();', mode_a=0)
+        p = check([], False, args=('--select-run',), raw=(json.dumps(select)+'\n'+json.dumps({**select,'first_body':'x'*9000})+'\n').encode())
+        assert b'row 2' in p.stderr
+        a = check([row(20)], True)
+        b = check([row(20), row(20)], True)
+        assert b.stderr == a.stderr * 2
+        # A small diff can reference a large complete HTML view. Count the
+        # actual HTML prompt, including both option orders, not the diff.
+        repo = Path(d) / 'repo'; repo.mkdir()
+        def git(*args):
+            return subprocess.check_output(['git', '-C', repo, *args], stderr=subprocess.DEVNULL).decode().strip()
+        git('init', '-q'); git('config', 'user.name', 'Preflight fixture')
+        git('config', 'user.email', 'fixture@example.invalid')
+        (repo / 'RULES.md').write_text('The button must say Save.\n')
+        commits = []
+        for label in ('Delete', 'Save'):
+            (repo / 'panel.html').write_text('<!-- '+ 'x'*9000+' -->\n'+'\n'*12+'<button>'+label+'</button>\n')
+            git('add', '.'); git('commit', '-qm', label); commits.append(git('rev-parse', 'HEAD'))
+        packed = subprocess.check_output([ROOT/'build/jovovich-pack', repo, *commits, 'RULES.md', 'panel.html'], cwd=ROOT)
+        html = json.loads(packed)
+        content = (repo/'panel.html').read_text()
+        html.update(batch={'schema':'jovovich.git-batch/2'}, html_state={
+            'schema':'jovovich.html-state/1', 'head_blob':git('rev-parse', 'HEAD:panel.html'),
+            'sha256':hashlib.sha256(content.encode()).hexdigest(), 'content':content})
+        check([row(10), html], False, 'input row 2', args=('--json', '--with-visual', d))
+        assert len(html['context']) < 2000
+        (repo/'panel.html').write_text('<button>Save</button>\n')
+        git('add', '.'); git('commit', '-qm', 'Short view')
+        html = json.loads(subprocess.check_output([ROOT/'build/jovovich-pack', repo, commits[1], git('rev-parse','HEAD'), 'RULES.md', 'panel.html'], cwd=ROOT))
+        content = (repo/'panel.html').read_text()
+        html.update(batch={'schema':'jovovich.git-batch/2'}, html_state={
+            'schema':'jovovich.html-state/1', 'head_blob':git('rev-parse', 'HEAD:panel.html'),
+            'sha256':hashlib.sha256(content.encode()).hexdigest(), 'content':content})
+        small = check([html], True, args=('--json', '--with-visual', d))
+        assert small.stderr.count(b'SPY_CACHE') == 2
+        # A genuine journal receipt feeds the same recall prompt in both passes.
+        # A later oversized recall must not forward the earlier valid one.
+        screen = repo/'screen.ppm'; screen.write_bytes(image((10, 20, 240)))
+        git('add', '.'); git('commit', '-qm', 'Image observation')
+        observation = dict(id='blue', question='Is the image red or blue?', choice_a='blue', choice_b='red',
+                           image=dict(path=str(screen), sha256=hashlib.sha256(screen.read_bytes()).hexdigest()),
+                           remember=dict(repository='studio/east', key='status', pull_request=7,
+                                         checkout=str(repo), commit=git('rev-parse', 'HEAD'), path='screen.ppm', supersedes=0))
+        memory = Path(d)/'memory'; memory.mkdir()
+        subprocess.run([ROOT/'build/visual-memory-fixture', memory], check=True, capture_output=True,
+                       input=''.join(json.dumps(x, separators=(',', ':'))+'\n' for x in (observation, synthetic(observation))).encode(), cwd=ROOT)
+        before = (memory/'visual.checkpoint').read_bytes()
+        recall = dict(id='recall', recall=dict(repository='studio/east', key='status'),
+                      question='What color was recorded?', choice_a='blue', choice_b='red')
+        check([recall, {**recall, 'question':'q'*4096, 'choice_a':'a'*2048, 'choice_b':'b'*2048}],
+              False, 'input row 2', args=('--recall-visual', memory))
+        check([recall], True, args=('--recall-visual', memory))
+        assert (memory/'visual.checkpoint').read_bytes() == before
+        print('Preflight: exact token boundary, every row position, byte-preserving pipe capture, malformed input, selection, paired HTML and visual recall passed')
+
+
+if __name__ == '__main__':
+    main()

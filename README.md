@@ -93,6 +93,13 @@ set -e
 ./build/jovovich-report batch.jsonl answers.jsonl
 ```
 
+Before inference, the native CLI checks every row with the actual AML prompt
+and tokenizer against the 8192-token input limit, including both HTML option
+orders and expanded image tokens. It waits for EOF, keeps the input bytes in
+an anonymous temporary file, then reviews that captured batch. An oversized
+prompt reports its row and token count before any model forward or answer.
+Temporary disk space must accommodate the input batch as well as the model snapshot.
+
 For a PR, `build/jovovich-review` runs the whole cycle: exact Git snapshots,
 named rule, optional execution probes, her answer, learned signature and AML
 history with the previous review beside it. One command, one saved run.

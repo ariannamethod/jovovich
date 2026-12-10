@@ -63,6 +63,9 @@ static int forward_prompt(void *model,bpe_tokenizer *tok,const char *prompt,cons
     int n=jov_framed_prompt_ids(tok,prompt,state,ids,(int)len+1);
     if (!n) fprintf(stderr,"Prompt uses text outside the native tokenizer coverage\n");
     if (n>8192) fprintf(stderr,"Prompt has %d tokens; native input limit is 8192\n",n);
+    /* A NULL model checks the exact tokenized prompt without allocating KV or
+     * executing a layer. The batch preflight uses this same path. */
+    if (!model) { free(ids); return n<1 || n>8192; }
     kv_cache *kv=n>=1 && n<=8192 ? nt_arch_qwen35.kv_new(model,n) : NULL;
     int rc=kv?0:1;
     for(int pos=0;!rc && pos<n;pos+=32) {
@@ -92,9 +95,10 @@ static int select_run(const char *line,size_t bytes,void *model,bpe_tokenizer *t
     if(jov_prepare_selection(line,&mode_a))return 1;
     const char *prompt=am_get_var_text("prompt");
     char ih[65],ph[65];
-    if(!prompt || hash_bytes(line,bytes,ih) || hash_bytes(prompt,strlen(prompt),ph) ||
-       forward_prompt(model,tok,prompt,am_get_var_text("state"),logits,NULL))return 1;
-    char *id=nj_string(nj_get(line,"id"));if(!id || !*id){free(id);return 1;}
+    char *id=nj_string(nj_get(line,"id"));
+    if(!id || !*id || !prompt || hash_bytes(line,bytes,ih) || hash_bytes(prompt,strlen(prompt),ph) ||
+       forward_prompt(model,tok,prompt,am_get_var_text("state"),logits,NULL)){free(id);return 1;}
+    if(!model){free(id);return 0;}
     float p[2]={logits[32],logits[33]};
     softmax(p,2);
     if(!isfinite(p[0]) || !isfinite(p[1])){free(id);return 1;}
@@ -134,6 +138,7 @@ int main(int argc,char **argv) {
     char *want_weights=nj_string(nj_get(manifest,"weights_sha256")),*want_tokenizer=nj_string(nj_get(manifest,"tokenizer_sha256"));
     char wh[65],th[65];int rc=1,seen=0;gguf_file *g=NULL;void *m=NULL;bpe_tokenizer *tok=NULL;
     float *logits=NULL;char *line=NULL;nt_dims dims={0};
+    FILE *snapshot=NULL,*input=stdin;
     nt_qwen35_vision *vision=NULL;char vh[65];
     if(!model_id || !revision || !want_weights || !want_tokenizer || jov_model_verified_pair(argv[1],argv[2],
        want_weights,want_tokenizer,wh,th,&g,&tok)) {
@@ -147,38 +152,43 @@ int main(int argc,char **argv) {
     m=nt_arch_qwen35.load(g,&dims);
     if(!m || !tok || bpe_token_id(tok,"A")!=32 || bpe_token_id(tok,"B")!=33)goto done;
     logits=malloc((size_t)dims.vocab*sizeof(float));if(!logits)goto done;
-    am_init();
-    am_persistent_mode(1);
+    /* stdin may be a pipe. Keep the exact accepted bytes in an anonymous file
+     * and inspect every row before the first forward call or memory write. */
+    snapshot=tmpfile();
+    if(!snapshot || fcntl(fileno(snapshot),F_SETFD,FD_CLOEXEC))goto done;
+    for(int preflight=1;preflight>=0;--preflight) {
+    seen=0;am_init();am_persistent_mode(1);
     for (;;) {
         size_t bytes=0;
         int bad=0;
-        line=report_json_row(stdin,&bytes,&bad,1048576,1048576);
+        line=report_json_row(input,&bytes,&bad,1048576,1048576);
         if (!line) {
             if (bad) { fprintf(stderr,"Invalid JSON or oversized input at row %d\n",seen+1); goto done; }
             break;
         }
+        if(preflight && fwrite(line,1,bytes,snapshot)!=bytes)goto done;
         const char *visual_request=nj_get(line,"visual_request");
         if(visual_request) {
             const char *end=report_json_end(visual_request,0);
             if(!with_visual || nj_get(line,"html_state") || !end || *visual_request!='{' ||
                !nj_is(nj_get(nj_get(line,"batch"),"schema"),"jovovich.git-batch/2"))goto done;
             char *request=strndup(visual_request,(size_t)(end-visual_request));
-            int failed=!request || jov_visual_from_memory(request,strlen(request),m,tok,logits,wh,th,with_visual,1);
-            free(request);if(failed)goto done;
+            int failed=!request || jov_visual_from_memory(request,strlen(request),preflight?NULL:m,tok,logits,wh,th,with_visual,1);
+            free(request);if(failed){fprintf(stderr,"Visual review failed at input row %d\n",seen+1);goto done;}
             free(line);line=NULL;seen++;continue;
         }
         if(vision) {
-            if(jov_visual_choice(line,bytes,m,tok,vision,logits,wh,th,vh,visual_memory)){fprintf(stderr,"Visual choice failed at input row %d\n",seen+1);goto done;}
+            if(jov_visual_choice(line,bytes,preflight?NULL:m,tok,vision,logits,wh,th,vh,visual_memory)){fprintf(stderr,"Visual choice failed at input row %d\n",seen+1);goto done;}
             free(line);line=NULL;seen++;continue;
         }
         if(recall_visual || compare_visual) {
-            if(jov_visual_from_memory(line,bytes,m,tok,logits,wh,th,compare_visual?compare_visual:recall_visual,compare_visual!=NULL)){fprintf(stderr,"Visual memory read failed at input row %d\n",seen+1);goto done;}
+            if(jov_visual_from_memory(line,bytes,preflight?NULL:m,tok,logits,wh,th,compare_visual?compare_visual:recall_visual,compare_visual!=NULL)){fprintf(stderr,"Visual memory read failed at input row %d\n",seen+1);goto done;}
             free(line);line=NULL;seen++;continue;
         }
         if(nj_get(line,"remember") || nj_get(line,"recall") || nj_get(line,"compare")){fprintf(stderr,"Visual memory input requires its explicit mode\n");goto done;}
         if(nj_get(line,"image")){fprintf(stderr,"Image input requires --vision VISION.gguf\n");goto done;}
         if(select) {
-            if(select_run(line,(size_t)bytes,m,tok,logits,wh,th)){fprintf(stderr,"Invalid run selection at row %d\n",seen+1);goto done;}
+            if(select_run(line,(size_t)bytes,preflight?NULL:m,tok,logits,wh,th)){fprintf(stderr,"Invalid run selection at row %d\n",seen+1);goto done;}
             free(line);line=NULL;seen++;continue;
         }
         char *id=nj_string(nj_get(line,"id")),*file=nj_string(nj_get(line,"file"));
@@ -244,7 +254,12 @@ int main(int argc,char **argv) {
         size_t len=strlen(prompt);if(len>1048576 || ((canonical || has_trace || html.content) && hash_bytes(prompt,len,ph)))goto row_done;
         if(has_trace)memcpy(trace.prompt_sha256,ph,sizeof(ph));
         final_state state={.last_layer=dims.n_layers-1};
-        if(forward_prompt(m,tok,prompt,am_get_var_text("review_context"),logits,features || adapter ? &state : NULL))goto row_done;
+        if(forward_prompt(preflight?NULL:m,tok,prompt,am_get_var_text("review_context"),logits,features || adapter ? &state : NULL))goto row_done;
+        if(preflight) {
+            if(html.content && (jov_html_order(1) || run("aml/prepare-html.aml") ||
+               forward_prompt(NULL,tok,am_get_var_text("prompt"),am_get_var_text("review_context"),NULL,NULL)))goto row_done;
+            status=0;goto row_done;
+        }
         if(features) {status=write_features(&state,id,ih,wh,th,logits);goto row_done;}
         float probs[2]={logits[32],logits[33]};
         if(adapter) {
@@ -275,15 +290,23 @@ int main(int argc,char **argv) {
             status=jov_trace_write_change(stdout,nj_get(line,"trace_evidence"),&trace.measurement,file,0);
         if(fflush(stdout))status=JOV_IO_ERROR;
 row_done:
+        if(status)fprintf(stderr,"%s failed at input row %d (%s)\n",preflight?"Preflight":"Review",seen+1,file?file:"unknown file");
         jov_html_free(&html);
         jov_fact_free(fact);
         free(model_context);free(id);free(file);free(context);free(rule);free(change);
         for(int i=0;i<6;i++)free(origin[i]);
-        if(status){fprintf(stderr,"Review failed at input row %d\n",seen+1);goto done;}
+        if(status)goto done;
         free(line);line=NULL;seen++;
     }
-    rc=ferror(stdin) || !seen;
+    if(ferror(input) || !seen)goto done;
+    if(preflight) {
+        if(fflush(snapshot) || fseek(snapshot,0,SEEK_SET))goto done;
+        input=snapshot;
+    }
+    }
+    rc=0;
 done:
+    if(snapshot && fclose(snapshot))rc=1;
     am_persistent_clear();am_persistent_mode(0);
     nt_qwen35_vision_free(vision);
     free(line);free(logits);bpe_free(tok);nt_arch_qwen35.free(m);gguf_close(g);
