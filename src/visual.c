@@ -64,7 +64,7 @@ int jov_visual_choice(const char *line,size_t bytes,void *model,bpe_tokenizer *t
        !id || !question || !a || !b || !path || !want || strlen(want)!=64 || !strcmp(a,b) ||
        !vi || vi->output_width!=1024 || vi->rope_dim!=64 ||
        read_image(path,want,image_hash,&rgb,&h,&w) ||
-       nt_qwen35_image_prepare(vision,rgb,h,w,262144,&im) || nt_qwen35_vision_encode(vision,&im,&features))goto done;
+       nt_qwen35_image_prepare(vision,rgb,h,w,262144,&im))goto done;
     if(am_set_var_text("visual_question",question) || am_set_var_text("visual_a",a) || am_set_var_text("visual_b",b) ||
        visual_aml("aml/visual.aml"))goto done;
     const char *prompt=am_get_var_text("prompt"),*state=am_get_var_text("visual_text");
@@ -77,8 +77,11 @@ int jov_visual_choice(const char *line,size_t bytes,void *model,bpe_tokenizer *t
     if(strncmp(begin,state,strlen(state)))goto done;
     int n=jov_literal_span_ids(tok,prompt,begin,strlen(state),ids,(int)cap),at=-1;
     for(int t=0;t<n;t++)if(ids[t]==vi->image_id){if(at>=0)goto done;at=t;}
+    if(n>0 && n+im.tokens-1>8192)fprintf(stderr,"Prompt has %d tokens; native input limit is 8192\n",n+im.tokens-1);
     if(n<1 || at<1 || at>=n-1 || ids[at-1]!=vi->start_id || ids[at+1]!=vi->end_id ||
        (size_t)n+im.tokens-1>=cap || n+im.tokens-1>8192)goto done;
+    if(!model){rc=0;goto done;}
+    if(nt_qwen35_vision_encode(vision,&im,&features))goto done;
     memmove(ids+at+im.tokens,ids+at+1,(size_t)(n-at-1)*sizeof(*ids));
     for(int j=0;j<im.tokens;j++)ids[at+j]=vi->image_id;
     n+=im.tokens-1;
@@ -151,7 +154,10 @@ int jov_visual_from_memory(const char *line,size_t bytes,void *model,bpe_tokeniz
     size_t capacity=strlen(prompt)*2+16;
     ids=malloc(capacity*sizeof(*ids));if(!ids)goto done;
     int n=jov_literal_span_ids(tok,prompt,begin,strlen(body),ids,(int)capacity);
-    if(n<1 || n>8192 || !(cache=nt_arch_qwen35.kv_new(model,n)))goto done;
+    if(n>8192)fprintf(stderr,"Prompt has %d tokens; native input limit is 8192\n",n);
+    if(n<1 || n>8192)goto done;
+    if(!model){rc=0;goto done;}
+    if(!(cache=nt_arch_qwen35.kv_new(model,n)))goto done;
     for(int pos=0;pos<n;pos+=32) {
         int take=n-pos<32?n-pos:32;
         if(nt_arch_qwen35.forward(model,cache,ids+pos,take,pos,pos+take==n?logits:NULL))goto done;
