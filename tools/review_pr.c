@@ -287,16 +287,19 @@ static int review(int argc, char **argv, const char *profile, char **original, i
     if (argc < 9) goto usage;
     probe probes[JOV_BATCH_MAX_FILES] = {{0}};
     int count = 0;
-    const char *rules = NULL, *first = NULL, *last = NULL, *visual_memory = NULL, *visual_requests = NULL;
+    const char *visual_memory = NULL, *visual_requests = NULL;
+    char **source = NULL;
+    int remember = 0;
     for (int i = 9; i < argc;) {
         if (!strcmp(argv[i], "--with-visual") && !visual_memory && i + 2 < argc) {
             visual_memory = argv[i+1]; visual_requests = argv[i+2]; i += 3; continue;
         }
         if (i + 3 >= argc) goto usage;
-        if (!strcmp(argv[i], "--remember") && !rules) {
-            rules = argv[i+1]; first = argv[i+2]; last = argv[i+3];
+        if (!source && (!strcmp(argv[i], "--remember") || !strcmp(argv[i], "--require-rule"))) {
+            remember = !strcmp(argv[i], "--remember");
+            source = argv + i + 1;
             long long a, b;
-            if (integer(first, &a) || integer(last, &b) || a < 1 || b < a || b > 2147483647) goto usage;
+            if (integer(source[1], &a) || integer(source[2], &b) || a < 1 || b < a || b > 2147483647) goto usage;
         } else if (!strcmp(argv[i], "--probe") && count < JOV_BATCH_MAX_FILES) {
             long long mode;
             if (integer(argv[i+3], &mode) || mode < -2147483647LL-1 || mode > 2147483647 || (!resumed && access(argv[i+2], X_OK))) goto usage;
@@ -305,7 +308,7 @@ static int review(int argc, char **argv, const char *profile, char **original, i
         } else goto usage;
         i += 4;
     }
-    const char *repo = argv[1], *scope = argv[2], *memory = argv[4], *key = argv[5], *dir = argv[8];
+    const char *repo = argv[1], *scope = argv[2], *memory = argv[4], *dir = argv[8];
     char *metadata = path(dir, "pr.json"), *batch = path(dir, "batch.jsonl"), *answers = path(dir, "answers.jsonl");
     char *meta = metadata ? load(resumed ? metadata : argv[3], 8192) : NULL, *base = NULL, *head = NULL;
     char *requests = visual_memory ? path(dir, "visual-requests.jsonl") : NULL;
@@ -324,6 +327,7 @@ static int review(int argc, char **argv, const char *profile, char **original, i
         fputs("Invalid PR metadata or repository scope.\n", stderr); goto done;
     }
     if (profile && !resumed) {
+        if (jov_profile_select_rule(profile, repo, base, head, argv + 5, source)) goto done;
         char *copy = path(dir, "profile.json"), *invocation = path(dir, "profile-request.json");
         int invalid = !copy || !invocation || save(copy, profile);
         FILE *record = invalid ? NULL : create(invocation);
@@ -356,14 +360,18 @@ static int review(int argc, char **argv, const char *profile, char **original, i
     }
     struct sigaction action = {0}; action.sa_handler = cancel; sigemptyset(&action.sa_mask);
     if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) || sigaction(SIGHUP, &action, NULL)) goto done;
-    const char *pack[19] = {"./build/jovovich-pack", rules ? "--remember" : "--recall", memory, scope, key};
+    const char *pack[19] = {"./build/jovovich-pack", remember ? "--remember" : "--recall", memory, scope, argv[5]};
     int np = 5;
+    if (source && !remember) {
+        pack[np++] = "--require-rule";
+        for (int i = 0; i < 3; i++) pack[np++] = source[i];
+    }
     if (visual_memory) {
         pack[np++] = "--with-visual"; pack[np++] = visual_memory;
         pack[np++] = scope; pack[np++] = pr.number; pack[np++] = requests;
     }
     pack[np++] = "--all"; pack[np++] = repo; pack[np++] = base; pack[np++] = head;
-    if (rules) { pack[np++] = rules; pack[np++] = first; pack[np++] = last; }
+    if (remember) for (int i = 0; i < 3; i++) pack[np++] = source[i];
     pack[np] = NULL;
     if (stage(dir, "packed.jsonl", NULL, pack, JOV_BATCH_MAX_BYTES) || measure(dir, repo, probes, count)) goto done;
     const char *judge[] = {"./build/jovovich", argv[6], argv[7], "--json", visual_memory ? "--with-visual" : NULL, visual_memory, NULL};
@@ -379,7 +387,8 @@ done:
     return bad ? 1 : 0;
 usage:
     fputs("Usage: jovovich-review CHECKOUT OWNER/REPO PR.json MEMORY RULE_KEY MODEL TOKENIZER NEW_RUN_DIR\n"
-          "       [--remember RULES_PATH FIRST LAST] [--probe FILE DRIVER MODE]...\n"
+          "       [--remember RULES_PATH FIRST LAST | --require-rule RULES_PATH FIRST LAST]\n"
+          "       [--probe FILE DRIVER MODE]...\n"
           "       [--with-visual VISUAL_MEMORY COMPARISONS.jsonl]\n"
           "       jovovich-review --profile PROFILE.json PR.json NEW_RUN_DIR\n"
           "       [--remember] [--probe FILE]... [--with-visual COMPARISONS.jsonl]\n"

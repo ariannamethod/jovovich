@@ -42,12 +42,7 @@ static int tree_path(const char *s) {
     AM_String *name=am_string_new(s);
     if (!name) return 0;
     am_string_free(name);
-    do {
-        size_t n=strcspn(s,"/");
-        if(!n || (n==1 && *s=='.') || (n==2 && s[0]=='.' && s[1]=='.')) return 0;
-        s+=n;
-    } while(*s++);
-    return 1;
+    return jov_git_path_valid(s, 0);
 }
 
 static int integer(const char*s,int*out){char*end;errno=0;long x=strtol(s,&end,10);if(errno || end==s || *end || x<1 || x>INT_MAX)return 1;*out=(int)x;return 0;}
@@ -115,7 +110,7 @@ done:
 }
 static int usage(void) {
     fputs("Usage: jovovich-pack [--remember DIR REPOSITORY KEY [--supersedes N]] [--with-visual MEMORY OWNER/REPO PR REQUESTS] [--all] REPO BASE HEAD RULES_PATH [FILE] [FIRST LAST]\n"
-          "       jovovich-pack --recall DIR REPOSITORY KEY [--as-of N] [--all] REPO BASE HEAD [FILE]\n"
+          "       jovovich-pack --recall DIR REPOSITORY KEY [--as-of N] [--require-rule PATH FIRST LAST] [--all] REPO BASE HEAD [FILE]\n"
           "       jovovich-pack --fact DIR REPOSITORY KEY [--as-of N]\n", stderr);
     return 2;
 }
@@ -136,6 +131,8 @@ static int capture_html(packed *p,const char *repo,const char *head) {
 int main(int argc,char **argv) {
     int remember = 0, recall = 0, fact_only = 0, horizon = -1, parent = 0;
     const char *directory = NULL, *repository = NULL, *key = NULL;
+    const char *expected_path = NULL;
+    int expected_first = 0, expected_last = 0;
     const char *visual_memory=NULL,*visual_scope=NULL,*visual_requests=NULL;int visual_pr=0;
     char **args = argv + 1;
     int nargs = argc - 1;
@@ -155,6 +152,11 @@ int main(int argc,char **argv) {
             else horizon = value;
             args += 2; nargs -= 2;
         }
+    }
+    if (recall && nargs > 0 && !strcmp(args[0], "--require-rule")) {
+        if (nargs < 4 || integer(args[2], &expected_first) || integer(args[3], &expected_last) ||
+            expected_first > expected_last) return usage();
+        expected_path = args[1]; args += 4; nargs -= 4;
     }
     if(nargs>0 && !strcmp(args[0],"--with-visual")) {
         if(nargs<5 || integer(args[3],&visual_pr))return usage();
@@ -185,6 +187,11 @@ int main(int argc,char **argv) {
             goto done;
         }
         rules_path = fact->path; first = fact->first; last = fact->last;
+        if (expected_path && (strcmp(expected_path, rules_path) ||
+                              expected_first != first || expected_last != last)) {
+            fputs("Remembered rule has a different source path or line range.\n", stderr);
+            goto done;
+        }
     }
     if(nargs == required + 2 && (integer(args[required],&first) || integer(args[required+1],&last)))goto done;
     if(!tree_path(rules_path) || !(base=resolve(repo,args[1])) || !(head=resolve(repo,args[2])))goto done;
@@ -217,8 +224,8 @@ int main(int argc,char **argv) {
         goto done;
     }
     if(all) {
-        list=git_read(repo,(const char*[]){"diff","--no-ext-diff","--no-textconv","--no-renames","--ignore-submodules=none","--name-only","-z",base,head,NULL},&n);
-        if(!list || !n || list[n-1]!=0)goto done;
+        list=jov_git_changed_paths(repo,base,head,&n);
+        if(!list)goto done;
         for(size_t at=0;at<n;) {
             const char*end=memchr(list+at,0,n-at);if(!end || end==list+at || count==JOV_BATCH_MAX_FILES)goto done;
             records[count].file=strdup(list+at);if(!records[count].file)goto done;count++;at=(size_t)(end-list)+1;

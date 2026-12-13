@@ -37,6 +37,7 @@ typedef struct {
     int first, last;
 } jov_fact;
 
+int jov_fact_name_valid(const char *name);
 int jov_fact_valid(const jov_fact *fact);
 void jov_fact_origin_json(FILE *out, const jov_fact *fact);
 void jov_fact_json(FILE *out, const jov_fact *fact);
