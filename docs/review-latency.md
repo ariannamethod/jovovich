@@ -1,15 +1,11 @@
 # How long does one review take?
 
-These timings were recorded before the host began copying both GGUFs to a
-private directory during startup. Cold-start results for the current loader
-require a new measurement. The resident series uses one loaded process.
-
-This benchmark submits the recorded [`draw.c` repair](../examples/run-selection/git-input.jsonl)
-to the ordinary JSON reviewer. Model, tokenizer, input and prompt are pinned
+This benchmark submits six copies of the recorded [`draw.c` repair](../examples/run-selection/git-input.jsonl)
+in one batch to the ordinary JSON reviewer. Model, tokenizer, input and prompt are pinned
 by the [recorded answer](../examples/run-selection/git-answer.jsonl).
 The host selects mode 1 and the frozen base gives the repair 69.0% CLEAN.
 
-## Reproduce on Neo
+## Run on Apple Silicon
 
 From a fresh checkout on Apple Silicon, build the CPU reviewer with Accelerate.
 Use the two GGUF files produced by the [native conversion](../README.md#live-review).
@@ -19,7 +15,7 @@ git submodule update --init
 make build/jovovich build/bench-review \
   BLAS_FLAGS='-DUSE_BLAS -DACCELERATE -DACCELERATE_NEW_LAPACK' \
   BLAS_LIBS='-framework Accelerate'
-./build/bench-review /path/to/model.gguf /path/to/tokenizer.gguf > neo-latency.json
+./build/bench-review /path/to/model.gguf /path/to/tokenizer.gguf > latency.json
 ```
 
 For a hardware comparison, record the chip and system version with
@@ -30,23 +26,31 @@ threads and four BLAS threads on both systems.
 
 ## What the times include
 
-- **First answer** starts immediately before the child process is created and
-  ends when its first complete JSON answer is read. It includes checking both
-  GGUF digests, loading the weights and tokenizer, and reviewing the change.
-  The OS file cache is left in its current state.
-- **Resident answers** are five more serial requests to that same process.
-  Each interval runs from sending the packed row to receiving a complete
-  answer. Each review has a fresh model cache, builds its prompt in AML,
-  tokenizes it and runs NoTorch prefill. The job generates zero tokens.
-  The output contains the five measurements in order and their median.
+The driver prepares the full input in a temporary file before starting the
+monotonic clock. The reviewer reads through EOF and checks all six prompts
+before opening the text weights. It loads the model once, with a fresh
+inference cache per row. The OS file cache is left in its current state.
 
-Both intervals use a monotonic clock. Preparing the Git fixture and its two
-executions happens before timing. After each interval the driver checks the
-review ID, input and prompt digests, weight and tokenizer digests, selected
-mode, verdict and both probabilities (absolute tolerance `2e-4`).
-A receipt requires six matching answers and a successful reviewer exit.
+The `jovovich.review-latency/2` record reports three measurements.
 
-## Linux reference
+- `first_answer_ms` runs from just before process creation until the driver
+  reads the first complete JSON answer. It includes verification of both
+  GGUFs, batch preflight, model loading and the first review.
+- `inter_answer_ms` holds the five intervals between successive complete
+  answers in arrival order. `inter_answer_median_ms` gives their median.
+- `batch_ms` runs from the same start through the sixth complete answer.
+
+After timing, the driver checks each review ID, input and prompt digests,
+weight and tokenizer digests, selected mode, verdict and both probabilities
+(absolute tolerance `2e-4`). A record requires exactly six matching answers
+and a successful reviewer exit.
+
+The historical measurements below used separate requests in one process
+before batch preflight and private GGUF snapshots. In version 1, `resident_ms`
+measured each request from submission to reply. Version 2 measures the
+spacing of replies for a batch already submitted in full.
+
+## Historical Linux reference
 
 Linux x86_64 on AMD EPYC 9V74, GCC 14.2, NoTorch with OpenBLAS
 (`libcasadi-tp-openblas`). The first answer took **12.952 s**.
@@ -54,7 +58,7 @@ The next five took **5.857, 5.282, 4.929, 5.236 and 4.985 s**, for a
 median of **5.236 s**. The [timing record](../examples/review-latency/linux-x86_64.json)
 contains the original millisecond values and the reference answer digest.
 
-## Apple Silicon measurements
+## Historical Apple Silicon measurements
 
 On Neo (A18 Pro), two runs of the resident reviewer gave medians of **1.47 s**
 and **1.50 s**. The first answer in each process took 17.4 s and 12.2 s.
