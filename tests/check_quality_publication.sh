@@ -57,13 +57,13 @@ verify() {
         test -f "$1/$arm.log"
     done
 }
-FAIL_ARM=candidate must_fail "$tmp/failed"
+(FAIL_ARM=candidate must_fail "$tmp/failed")
 grep -q 'failed candidate' "$tmp/output"
 test ! -e "$tmp/failed"
 run "$tmp/complete"
 verify "$tmp/complete"
 printf 'existing log\n' > "$tmp/complete/baseline.log"
-FAIL_ARM=baseline must_fail "$tmp/complete"
+(FAIL_ARM=baseline must_fail "$tmp/complete")
 verify "$tmp/complete"
 grep -Fxq 'existing log' "$tmp/complete/baseline.log"
 ln -s "$tmp/complete" "$tmp/link"
@@ -80,7 +80,7 @@ mkdir "$CLAIMED_DIR"
 exec "$REAL_CC" "$@"
 CC
 chmod +x "$tmp/cc-claim"
-CLAIMED_DIR="$tmp/claimed" REAL_CC="${CC:-cc}" CC="$tmp/cc-claim" must_fail "$tmp/claimed"
+(CLAIMED_DIR="$tmp/claimed" REAL_CC="${CC:-cc}" CC="$tmp/cc-claim" must_fail "$tmp/claimed")
 test -d "$tmp/claimed"
 test -z "$(ls -A "$tmp/claimed")"
 test -z "$(find "$tmp" -name '.jovovich-quality-*' -print)"
@@ -104,7 +104,7 @@ for file in aml/score-choices.aml aml/answer.aml models/onejev-0.8b.json; do
     test ! -e "$tmp/unregistered"
     cp "$root/$file" "$file"
 done
-MUTATE_CHECKOUT="$tmp/repo" run "$tmp/changed"
+(MUTATE_CHECKOUT="$tmp/repo" run "$tmp/changed")
 test -f "$tmp/repo/swapped"
 verify "$tmp/changed"
 echo 'Verified frozen paired inputs and policies, paired publication, existing results, symlinks, competing empty directory, and failed second arm'

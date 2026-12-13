@@ -10,7 +10,7 @@ typedef struct {
     int correct, fixed, lost, false_alarms, misses, mutation_pairs, rule_pairs, fixtures;
 } tally;
 
-static void fail(const char *message) {
+static _Noreturn void fail(const char *message) {
     fprintf(stderr,"Trace score: %s\n",message);
     exit(EXIT_FAILURE);
 }

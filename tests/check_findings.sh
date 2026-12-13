@@ -100,7 +100,7 @@ render < "$work/text" | jq -e '.status=="met" and .line==null' >/dev/null
 GENERATED=PASS render < "$work/text" | jq -e '.status=="mismatch" and .line==1 and .byte_column==1 and
     .expected=="pass\n" and .observed=="PASS\n"' >/dev/null
 NO_LF=1 render < "$work/text" | jq -e '.status=="mismatch" and .byte_column==5 and .observed=="pass"' >/dev/null
-GENERATED=$(printf '\377') reject render < "$work/text"
+(GENERATED=$(printf '\377') reject render < "$work/text")
 cat > "$work/unstable" <<'DRIVER'
 #!/bin/sh
 set -eu
@@ -181,7 +181,7 @@ auto() { build/jovovich-report "$1" "$2" --auto-snapshots "$3" "$work/driver" "$
 build/batch-fixture emit "$work/a" clean > "$work/a-answers"
 export RENDER_LOG="$work/render-calls"
 : > "$RENDER_LOG"
-GENERATED=wrong auto "$work/a" "$work/a-answers" "$repo" "$work/policy" > "$work/auto"
+(GENERATED=wrong auto "$work/a" "$work/a-answers" "$repo" "$work/policy" > "$work/auto")
 jq -e '.snapshot_coverage.matched==1 and .snapshot_coverage.mismatched==0 and
     .snapshot_coverage.skipped==[{file:"flags with spaces",reason:"no_matching_rule"}] and
     [.verified_findings[].file]==["output"]' "$work/auto" >/dev/null

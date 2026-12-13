@@ -2,6 +2,31 @@
 
 A fresh engineering log. Newest entries first. Earlier work remains in Git history.
 
+## 2026-12-13 — Build and check on Apple Silicon
+
+The tree after #100 did not build on macOS 26.4 (A18 Pro, Apple clang 21).
+The POSIX feature macros in `src/` hide `mkdtemp` and `O_NOFOLLOW` there; the
+Makefile adds `-D_DARWIN_C_SOURCE` on Darwin. Clang's
+`-Wsometimes-uninitialized` rejected three tools whose `fail()` exits without
+saying so; those are `_Noreturn` now.
+
+Replay executed every driver through `/dev/fd`. macOS refuses `execve` there,
+the child exited 127 without a word, and every probe, snapshot and landing
+failed. Off Linux the private copy is a 0500 file in a fresh 0700 `mkdtemp`
+directory, executed by that path and removed after the run or on failure.
+Linux keeps the sealed memfd unchanged.
+
+Three test assumptions held only on Linux. The macOS `TMPDIR` sits behind
+`/var` -> `/private/var`, so `check_profiles.py` and `check_driver_sources.sh`
+start from the real path that profiles and drivers receive. macOS `/bin/sh`
+is bash 3.2, where `VAR=value function` keeps `VAR` after the call; 13 such
+calls in four scripts run in subshells. In `check_findings.sh` a leaked
+`GENERATED` replaced the default render of a later case.
+
+`make -j2 all check` with Accelerate passes in 886 s with no warnings, and no
+driver directory remains afterwards. A C probe still shows `execve` of
+`/dev/fd/N` returning 127 on the same machine.
+
 ## 2026-11-26 — Bring the previous review to the table
 
 Mixed reports accept `--compare-previous` with PR recording. Markdown shows

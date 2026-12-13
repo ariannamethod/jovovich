@@ -17,7 +17,7 @@ typedef struct {
     float base, adjusted, base_probs[2], adapted_probs[2], unit[JOV_WIDTH];
 } example;
 
-static void fail(const char *why) {fprintf(stderr,"%s\n",why);exit(1);}
+static _Noreturn void fail(const char *why) {fprintf(stderr,"%s\n",why);exit(1);}
 
 static lines open_lines(const char *path) {
     size_t size=0;

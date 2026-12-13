@@ -60,8 +60,8 @@ writer=$!
 record bad policy > /dev/null
 wait "$writer"
 record merge skip-policy > /dev/null
-GENERATED=wrong record merge other-policy > /dev/null
-GENERATED=wrong record other policy > /dev/null
+(GENERATED=wrong record merge other-policy > /dev/null)
+(GENERATED=wrong record other policy > /dev/null)
 history "$gap" | jq -e --arg bad "$bad" '.status_at_head=="unverified" and
     [.checks[].head_commit]==[$bad] and .checks[0].first_checked_match==null' >/dev/null
 history "$merge" | jq -e --arg bad "$bad" --arg side "$side" '
@@ -77,7 +77,7 @@ jq -e --arg bad "$bad" --arg fix "$fix" --arg side "$side" '.status_at_head=="me
 cp "$memory"/pr-*.checkpoint "$work/checkpoint"
 record fix policy --json > /dev/null
 cmp "$memory"/pr-*.checkpoint "$work/checkpoint"
-FAIL_FILE=note reject record fix policy
+(FAIL_FILE=note reject record fix policy)
 cmp "$memory"/pr-*.checkpoint "$work/checkpoint"
 # A saved view of the exact fix stays reproducible after a new receipt arrives.
 compare() { build/jovovich-replay history "$memory" fixture/demo 7 --snapshot "$repo" "$fix" expected --compare-known-at "$@"; }
@@ -98,7 +98,7 @@ one_ms_before=$(stamp -1 < "$work/first-view")
 compare "$one_ms_before" "$one_ms_before" | jq -e '.streams==[]' >/dev/null
 compare "$first" "$first" | jq -e '.streams[0] | .before==.after and (.verdict_changed|not) and .new_checks==[]' >/dev/null
 # Conflicting renderings on one SHA withdraw it as an unambiguous match.
-GENERATED=different record fix policy > /dev/null
+(GENERATED=different record fix policy > /dev/null)
 compare "$past" "$future" --through "$cursor" > "$work/pinned-view"
 cmp "$work/first-view" "$work/pinned-view"
 compare "$first" "$future" > "$work/later-view"
@@ -190,7 +190,7 @@ new_report fixture/demo policy --json | jq -e '.prior_snapshot_cases==[]' >/dev/
 
 # Neither of two different failing renders can supply a single historical
 # location for the same revision. The old observations remain queryable.
-GENERATED=another record bad policy > /dev/null
+(GENERATED=another record bad policy > /dev/null)
 history "$bad" | jq -e --arg bad "$bad" '
     .status_at_head=="mixed" and [.checks[] | select(.head_commit==$bad) | .status]==["conflicting","conflicting"]' >/dev/null
 new_packet fixture/demo --recall standard "$integrated" "$current"

@@ -11,7 +11,7 @@ static const char *const archive="examples/execution-traces";
 typedef struct {int mode,letter_a;double p_one;} pick;
 typedef struct {int correct,pairs,false_alarms,misses;} tally;
 
-static void fail(const char *message) {fprintf(stderr,"Run-selection score: %s\n",message);exit(1);}
+static _Noreturn void fail(const char *message) {fprintf(stderr,"Run-selection score: %s\n",message);exit(1);}
 static FILE *open_input(const char *dir,const char *file) {
     char path[4096];int n=snprintf(path,sizeof(path),"%s/%s",dir,file);
     FILE *f=(n>=0 && (size_t)n<sizeof(path))?fopen(path,"rb"):NULL;
