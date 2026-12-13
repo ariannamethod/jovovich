@@ -146,7 +146,10 @@ done:
         snprintf(errors_name, sizeof(errors_name), "%s.stderr", name);
         bad = jov_run_mark(&run, (const char *[]){name, command, errors_name, NULL});
     }
-    if (bad) fprintf(stderr, "Review stopped at %s; retained files in %s.\n", name, dir);
+    if (bad) {
+        fprintf(stderr, "Review stopped at %s. Files retained in %s.\n", name, dir);
+        if (errors >= 0) fprintf(stderr, "Stage diagnostics saved in %s\n", err);
+    }
     free(final); free(partial); free(err); free(log);
     return bad;
 }

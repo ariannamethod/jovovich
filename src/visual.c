@@ -77,10 +77,10 @@ int jov_visual_choice(const char *line,size_t bytes,void *model,bpe_tokenizer *t
     if(strncmp(begin,state,strlen(state)))goto done;
     int n=jov_literal_span_ids(tok,prompt,begin,strlen(state),ids,(int)cap),at=-1;
     for(int t=0;t<n;t++)if(ids[t]==vi->image_id){if(at>=0)goto done;at=t;}
-    if(n>0 && n+im.tokens-1>8192)fprintf(stderr,"Prompt has %d tokens; native input limit is 8192\n",n+im.tokens-1);
     if(n<1 || at<1 || at>=n-1 || ids[at-1]!=vi->start_id || ids[at+1]!=vi->end_id ||
-       (size_t)n+im.tokens-1>=cap || n+im.tokens-1>8192)goto done;
-    if(!model){rc=0;goto done;}
+       (size_t)n+im.tokens-1>=cap)goto done;
+    int length_status=jov_prompt_length_status(n+im.tokens-1);
+    if(length_status || !model){rc=length_status;goto done;}
     if(nt_qwen35_vision_encode(vision,&im,&features))goto done;
     memmove(ids+at+im.tokens,ids+at+1,(size_t)(n-at-1)*sizeof(*ids));
     for(int j=0;j<im.tokens;j++)ids[at+j]=vi->image_id;
@@ -154,9 +154,8 @@ int jov_visual_from_memory(const char *line,size_t bytes,void *model,bpe_tokeniz
     size_t capacity=strlen(prompt)*2+16;
     ids=malloc(capacity*sizeof(*ids));if(!ids)goto done;
     int n=jov_literal_span_ids(tok,prompt,begin,strlen(body),ids,(int)capacity);
-    if(n>8192)fprintf(stderr,"Prompt has %d tokens; native input limit is 8192\n",n);
-    if(n<1 || n>8192)goto done;
-    if(!model){rc=0;goto done;}
+    int length_status=jov_prompt_length_status(n);
+    if(length_status || !model){rc=length_status;goto done;}
     if(!(cache=nt_arch_qwen35.kv_new(model,n)))goto done;
     for(int pos=0;pos<n;pos+=32) {
         int take=n-pos<32?n-pos:32;

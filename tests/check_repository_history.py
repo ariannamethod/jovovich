@@ -166,9 +166,12 @@ sys.exit(7 if p.returncode==0 and os.path.exists({str(w/'lose-report')!r}) else 
     assert recalled==first_fact
     # Real #46 contains two archived answer dumps beyond the native bound.
     packed=run([pack,'--recall',memory,SCOPE,'all-paths','--all',ROOT,PACK_BASE,PACK_HEAD],'whole46')
-    long_row=next(line for line in packed.splitlines(keepends=True) if json.loads(line)['file']=='examples/quality-20261106/baseline-answers.jsonl')
-    assert run([ROOT/'build/jovovich',model,tokenizer,'--json'],'oversized',long_row,ok=False)==b''
-    assert b'Prompt has 20880 tokens; native input limit is 8192' in (w/'oversized.stderr').read_bytes()
+    assert run([ROOT/'build/jovovich',model,tokenizer,'--json'],'oversized',packed,ok=False)==b''
+    errors=(w/'oversized.stderr').read_text()
+    for index,name,tokens in ((7,'baseline',20880),(10,'candidate',21410)):
+        assert (f'Prompt has {tokens} tokens; native input limit is 8192\n'
+                f'Preflight failed at input row {index} (examples/quality-20261106/{name}-answers.jsonl)') in errors,errors
+    assert '2 of 21 rows over 8192 tokens' in errors
     assert journals()==stable and sha(model)==protocol['model_sha256'] and sha(tokenizer)==protocol['tokenizer_sha256']
     (w/'results.json').write_text(json.dumps({'passed':True,'pr46':[a['choice'] for a in answers],
         'pr72':[r['reviews'][0]['choice'] for r in reports],'observations':3,'judge_calls':3,

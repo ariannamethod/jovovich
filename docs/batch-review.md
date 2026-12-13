@@ -178,8 +178,8 @@ python3 tests/check_repository_history.py --work /path/to/new-history-run \
 
 Expected decisions, source commits and asset hashes are written before inference.
 The run retains its commands, answers, reports, probe output and journals. It also
-checks the explicit token-limit refusal using a large archived answer file from
-PR #46's full 21-path change.
+checks that PR #46's full 21-path change reports both oversized answer archives
+in one pass and emits no partial answers.
 
 ### Save a repository profile
 

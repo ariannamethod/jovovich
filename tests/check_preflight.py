@@ -38,8 +38,8 @@ def main():
         manifest['tokenizer_sha256'] = hashlib.sha256(tok.read_bytes()).hexdigest()
         (Path(d)/'models/onejev-0.8b.json').write_text(json.dumps(manifest))
         overhead = int(subprocess.check_output([EXE, '--overhead', tok], cwd=ROOT))
-        def row(n):
-            return dict(id='input', file='x', context='x' * n,
+        def row(n, file='x'):
+            return dict(id='input', file=file, context=file+'x' * (n-len(file)),
                         rule_excerpt='x', change_excerpt='x')
         def check(rows, ok, marker=None, args=('--json',), raw=None, bad_weights=False):
             data = raw if raw is not None else b''.join((json.dumps(x)+'\n').encode() for x in rows)
@@ -66,13 +66,27 @@ def main():
             rows.insert(position, row(8193-overhead))
             check(rows, False, f'Preflight failed at input row {position+1}')
         check([row(10), row(8193-overhead)], False, 'Prompt has 8193 tokens')
+        # Keep scanning after a length failure. A valid last row must never
+        # allow the text model to open after an earlier rejection.
+        first = row(8193-overhead, 'first.c')
+        second = row(8207-overhead, 'second.c')
+        p = check([first, row(8192-overhead), second, row(10)], False)
+        assert p.stderr.count(b'Prompt has ') == 2, p.stderr
+        assert b'Prompt has 8193 tokens; native input limit is 8192\nPreflight failed at input row 1 (first.c)' in p.stderr
+        assert b'Prompt has 8207 tokens; native input limit is 8192\nPreflight failed at input row 3 (second.c)' in p.stderr
+        assert b'2 of 4 rows over 8192 tokens' in p.stderr
+        # A malformed row still stops the scan. No summary of an incomplete batch.
+        p = check([], False, 'Invalid JSON or oversized input at row 2',
+                  raw=(json.dumps(first)+'\n{broken}\n'+json.dumps(second)+'\n').encode())
+        assert b'first.c' in p.stderr and b'second.c' not in p.stderr and b'rows over' not in p.stderr
         check([row(10)], True, raw=('  '+json.dumps(row(10))+'  ').encode())
         check([], False, raw=(json.dumps(row(10))+'\n{broken}\n').encode())
         check([], False, raw=(json.dumps(row(10))+'\n').encode()+b'\0')
         check([], False, raw=b'')
         select = dict(id='select', metric='sequence', first_body='a();', second_body='b();', mode_a=0)
-        p = check([], False, args=('--select-run',), raw=(json.dumps(select)+'\n'+json.dumps({**select,'first_body':'x'*9000})+'\n').encode())
-        assert b'row 2' in p.stderr
+        large = dict(select, first_body='x'*9000)
+        p = check([select, large, large], False, args=('--select-run',))
+        assert b'row 2' in p.stderr and b'row 3' in p.stderr and b'2 of 3 rows over' in p.stderr
         a = check([row(20)], True)
         b = check([row(20), row(20)], True)
         def calls(run):
@@ -104,7 +118,8 @@ def main():
         html.update(batch={'schema':'jovovich.git-batch/2'}, html_state={
             'schema':'jovovich.html-state/1', 'head_blob':git('rev-parse', 'HEAD:panel.html'),
             'sha256':hashlib.sha256(content.encode()).hexdigest(), 'content':content})
-        check([row(10), html], False, 'input row 2', args=('--json', '--with-visual', d))
+        p = check([row(10), html, first], False, 'input row 2', args=('--json', '--with-visual', d))
+        assert b'panel.html' in p.stderr and b'input row 3 (first.c)' in p.stderr
         assert len(html['context']) < 2000
         (repo/'panel.html').write_text('<button>Save</button>\n')
         git('add', '.'); git('commit', '-qm', 'Short view')
@@ -129,8 +144,9 @@ def main():
         before = (memory/'visual.checkpoint').read_bytes()
         recall = dict(id='recall', recall=dict(repository='studio/east', key='status'),
                       question='What color was recorded?', choice_a='blue', choice_b='red')
-        check([recall, {**recall, 'question':'q'*4096, 'choice_a':'a'*2048, 'choice_b':'b'*2048}],
-              False, 'input row 2', args=('--recall-visual', memory))
+        large = dict(recall, question='q'*4096, choice_a='a'*2048, choice_b='b'*2048)
+        p = check([recall, large, large], False, 'input row 2', args=('--recall-visual', memory))
+        assert b'input row 3' in p.stderr and b'2 of 3 rows over' in p.stderr
         check([recall], True, args=('--recall-visual', memory))
         assert (memory/'visual.checkpoint').read_bytes() == before
         print('Preflight: deferred weights, snapshot hashes, exact token boundary, every row position, byte-preserving pipe capture, malformed input, selection, paired HTML and visual recall passed')
