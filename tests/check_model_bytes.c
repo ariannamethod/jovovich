@@ -46,6 +46,10 @@ static int check_snapshot(int try_fd_paths) {
     REQUIRE(!ftruncate(writer,0) && write(writer,"not a gguf",10)==10 && !close(writer));
     gguf_file *gg=NULL;
     bpe_tokenizer *tok=NULL;
+    REQUIRE(!jov_model_load(&s,NULL,&tok));
+    REQUIRE(!jov_model_load(&s,&gg,NULL));
+    REQUIRE(weight_is(gg,1) && bpe_token_id(tok,"good")==0);
+    gguf_close(gg);bpe_free(tok);gg=NULL;tok=NULL;
     REQUIRE(!jov_model_load(&s,&gg,&tok));
     jov_model_files_end(&s);
     /* The native tensor mapping remains correct after the private names are gone. */

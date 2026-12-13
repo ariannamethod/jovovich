@@ -41,16 +41,17 @@ backends.
 The private JOVOVICH release contains the ready-to-run `jovovich.gguf` and
 `tokenizer.gguf`. From this checkout, run
 `./build/jovovich /path/to/jovovich.gguf /path/to/tokenizer.gguf < examples/reviews.jsonl`.
-At startup the CLI copies both GGUFs into a private temporary directory,
-checks their hashes against the manifest and loads those copies. Set
-`TMPDIR` to a trusted location with room for both files (about 2 GB for the
-original release). Temporary storage is released automatically when the loader or its process exits.
+The CLI first verifies a private copy of the tokenizer and checks the entire
+input batch. Only then does it open, copy and verify the text weights. Both
+copies must match the manifest before inference. Set `TMPDIR` to a trusted
+location with room for the largest file (about 2 GB for the original release).
+Temporary storage is released automatically when the loader or its process exits.
 [Native release](https://huggingface.co/ataeff/jovovich/tree/0eac460171f26a9582d2d25dc86a96350c2a4dca)
 
 To build those files from the source checkpoint, download
 `config.json`, `model.safetensors` and `tokenizer.json` from the pinned
 **OmniJev/OneJev-0.8B** snapshot. NoTorch's C converter prepares the text
-weights and the tokenizer. The executable checks both file hashes at startup.
+weights and the tokenizer.
 [Model snapshot](https://huggingface.co/OmniJev/OneJev-0.8B/tree/c02e305b430b56c1e82f9675ba8c293a22646891) · [Manifest](models/onejev-0.8b.json)
 
 ```sh
@@ -98,7 +99,8 @@ and tokenizer against the 8192-token input limit, including both HTML option
 orders and expanded image tokens. It waits for EOF, keeps the input bytes in
 an anonymous temporary file, then reviews that captured batch. An oversized
 prompt reports its row and token count before any model forward or answer.
-Temporary disk space must accommodate the input batch as well as the model snapshot.
+The input batch needs temporary disk space alongside the model snapshot.
+For `--vision`, the image encoder loads before this check to size the image tokens.
 
 For a PR, `build/jovovich-review` runs the whole cycle: exact Git snapshots,
 named rule, optional execution probes, her answer, learned signature and AML

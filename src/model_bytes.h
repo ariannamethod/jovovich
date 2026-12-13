@@ -175,23 +175,37 @@ done:
     return rc;
 }
 
+/* Open only the requested parts. The named fallback pins the private
+ * directory for every open made by BPE, even when loading it on its own. */
 static inline int jov_model_load(jov_model_files *s,gguf_file **gg,bpe_tokenizer **tok) {
-    if (!s->name) {
-        *gg=gguf_open(s->part[JOV_WEIGHTS].path);
-        if (*gg) *tok=bpe_load(s->part[JOV_TOKENIZER].path);
-        return !*gg || !*tok;
+    int cwd=-1;
+    if (s->name) {
+        cwd=open(".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+        if (cwd<0) return 1;
+        if (fchdir(s->dir)) { close(cwd); return 1; }
     }
-    /* These synchronous start-up calls precede inference. fchdir pins the
-     * private directory for all of BPE's ordinary path opens. */
-    int cwd=open(".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-    if (cwd<0) return 1;
-    int rc=fchdir(s->dir);
-    if (!rc) {
-        *gg=gguf_open(jov_model_names[JOV_WEIGHTS]);
-        if (*gg) *tok=bpe_load(jov_model_names[JOV_TOKENIZER]);
-        rc=fchdir(cwd) || !*gg || !*tok;
-    }
-    close(cwd);
+    if (gg) *gg=gguf_open(s->name?jov_model_names[JOV_WEIGHTS]:s->part[JOV_WEIGHTS].path);
+    if (tok && (!gg || *gg))
+        *tok=bpe_load(s->name?jov_model_names[JOV_TOKENIZER]:s->part[JOV_TOKENIZER].path);
+    int rc=cwd>=0 && fchdir(cwd);
+    if (cwd>=0) close(cwd);
+    return rc || (gg && !*gg) || (tok && !*tok);
+}
+
+/* Preflight needs just the tokenizer. Verify and open one private snapshot
+ * at a time, releasing its backing files before returning to the caller. */
+static inline int jov_model_verified_file(const char *path,const char *expected,char hash[65],
+                                           gguf_file **gg,bpe_tokenizer **tok) {
+    if ((!gg)==(!tok)) return 1;
+    if (gg) *gg=NULL;
+    if (tok) *tok=NULL;
+    jov_model_files s;
+    int rc=jov_model_files_begin(&s,1) ||
+        jov_model_capture(&s,gg?JOV_WEIGHTS:JOV_TOKENIZER,path,expected,hash) ||
+        jov_model_load(&s,gg,tok);
+    jov_model_files_end(&s);
+    if (rc && gg) { gguf_close(*gg); *gg=NULL; }
+    if (rc && tok) { bpe_free(*tok); *tok=NULL; }
     return rc;
 }
 

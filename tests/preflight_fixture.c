@@ -1,17 +1,18 @@
-/* Real CLI, AML and BPE; only weight loading and forward arithmetic are spies. */
+/* Real CLI, GGUF snapshots, AML and BPE with an instrumented model backend. */
 #define _POSIX_C_SOURCE 200809L
 #include "model_bytes.h"
 #include "harness/arch.h"
 #include "prompt_text.h"
 #include "ariannamethod.h"
 
-static int spy_pair(const char *weights,const char *tokenizer,const char *want_w,const char *want_t,
-                    char wh[65],char th[65],gguf_file **g,bpe_tokenizer **tok) {
-    (void)weights;*g=NULL;*tok=bpe_load(tokenizer);
-    memcpy(wh,want_w,65);memcpy(th,want_t,65);return !*tok;
+static int spy_file(const char *path,const char *want,char hash[65],gguf_file **g,bpe_tokenizer **tok) {
+    if(g)fputs("SPY_WEIGHTS\n",stderr);
+    return jov_model_verified_file(path,want,hash,g,tok);
 }
 static void *spy_load(gguf_file *g,nt_dims *dims) {
-    (void)g;*dims=(nt_dims){.n_layers=1,.vocab=256};return (void *)dims;
+    fputs("SPY_LOAD\n",stderr);
+    if(!g)return NULL;
+    *dims=(nt_dims){.n_layers=1,.vocab=256};return (void *)dims;
 }
 static void spy_free(void *m) { (void)m; }
 static kv_cache *spy_cache(void *m,int n) {
@@ -27,7 +28,7 @@ static int spy_forward(void *m,kv_cache *kv,const int *ids,int n,int pos,float *
 }
 static const nt_arch spy_arch={.load=spy_load,.free=spy_free,.kv_new=spy_cache,
     .kv_free=spy_cache_free,.forward=spy_forward};
-#define jov_model_verified_pair spy_pair
+#define jov_model_verified_file spy_file
 #define nt_arch_qwen35 spy_arch
 #define main live_main
 #include "../src/live.c"
