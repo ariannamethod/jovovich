@@ -231,12 +231,26 @@ then the original `rule`. Paths are literal and relative to the Git root.
 `src/` includes `src/lib/a.c` and leaves `src2/a.c` alone. Up to 64 unique
 scopes can share keys if each key always names the same path and lines.
 
-One batch carries one rule receipt. If the Git diff selects different keys,
-the review stops before writing memory or running the model. All changed paths
-count, including both sides of a rename. With scoped rules, `--remember` reads
-the selected lines from the base commit. Recall checks the AML source path and
-line range even when the text is identical. The expanded command records this
-as `--require-rule PATH FIRST LAST` so a resumed run keeps the original choice.
+Every changed path gets its own selection, including both sides of a rename.
+The reviewer submits one batch in Git order and produces one verdict. A single
+`CONCERN` anywhere makes the PR a `CONCERN`. The HTML view shows the rule key,
+source and lines beside each file when different rules apply.
+
+With scoped rules, `--remember` reads the selected lines from the base commit.
+All keys share one AML journal snapshot. A failed lookup or invalid source
+during packing leaves the journal unchanged. A successful pack publishes the
+rules together, before inference. Recall checks the path and line range even
+if two sources have identical text. An image comparison in a multi-rule batch
+must use the same rule as its selected path.
+
+The expanded command keeps the fallback and the literal `--scoped-rules` array
+for multi-rule runs. A restart uses those selectors and the captured commit
+pair. The batch digest binds each file to its receipt. Text batches use
+`jovovich.git-batch/3`, visual batches use `/4`. Single-rule batches retain
+`/1` and `/2`. Multi-rule reports use `"rule_scope":"per_file"`. Text answers
+carry their own facts and `visual_facts` lists the image receipts. History
+compares rule changes per path. Use `--probe` for inline execution checks.
+Standalone replay findings and snapshot routes still require one shared rule.
 
 ### Captured profile and paths
 

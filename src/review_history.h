@@ -5,6 +5,7 @@
 /* Offline views of complete, already-validated model review receipts. */
 typedef struct {
     char *path;
+    jov_fact *fact;
     const char *input, *answer;
     int visual, concern;
 } saved_review_file;
@@ -89,7 +90,7 @@ static int review_summary(const char *summary, int count, int concerns, int verd
 }
 
 static void saved_review_free(saved_review *review) {
-    for (int i=0;i<review->count;i++) free(review->files[i].path);
+    for (int i=0;i<review->count;i++) { free(review->files[i].path); jov_fact_free(review->files[i].fact); }
     jov_fact_free(review->fact);
 }
 
@@ -98,7 +99,8 @@ static int saved_review_read(saved_review *review, const char *row, const char *
     int bad=0;
     if (!end || *nj_ws(end) || review_identity(e,id) || review_hash(e,"batch_id") ||
         review_commit(e,"base_commit") || review_commit(e,"head_commit") || jov_fact_decode(nj_get(e,"fact"),&review->fact) ||
-        !review->fact || strcasecmp(review->fact->repository,pr->repository)) return 1;
+        (review->fact ? (nj_get(e,"rule_scope") || strcasecmp(review->fact->repository,pr->repository)) :
+                        !nj_is(nj_get(e,"rule_scope"),"per_file"))) return 1;
     review->row=row; review->evidence=e; review->review=r;
     for (const char *f=nj_first(nj_get(r,"files"),&bad); f && !bad; f=nj_next(f,']',&bad)) {
         if (review->count==JOV_BATCH_MAX_FILES) return 1;
@@ -109,7 +111,9 @@ static int saved_review_read(saved_review *review, const char *row, const char *
         const char *source=nj_get(p->input,"source");
         if (!review_same_member(source,e,"base_commit") || !review_same_member(source,e,"head_commit") ||
             review_string(p->input,"rule_excerpt") || review_string(p->answer,"question") ||
-            review_fact_matches(nj_get(p->input,"fact"),review->fact)) return 1;
+            jov_fact_decode(nj_get(p->input,"fact"),&p->fact) || !p->fact ||
+            strcasecmp(p->fact->repository,pr->repository) ||
+            (review->fact && !jov_fact_same(p->fact,review->fact))) return 1;
         p->visual=nj_get(p->input,"visual_request")!=NULL;
         const char *vote=nj_get(p->visual?p->answer:nj_get(p->answer,"choice"),"verdict");
         p->concern=nj_is(vote,"CONCERN");
@@ -132,7 +136,7 @@ static int saved_review_read(saved_review *review, const char *row, const char *
                     review_string(image,"choice_a") || review_string(image,"choice_b")) return 1;
             }
             review->visual++; review->visual_concerns+=p->concern;
-        } else if (review_integer(p->answer,"schema_version",1) || review_fact_matches(nj_get(p->answer,"fact"),review->fact) ||
+        } else if (review_integer(p->answer,"schema_version",1) || review_fact_matches(nj_get(p->answer,"fact"),p->fact) ||
                    !nj_is(nj_get(nj_get(p->answer,"scope"),"file"),p->path) ||
                    review_string(nj_get(p->answer,"model"),"id") || review_string(nj_get(p->answer,"model"),"revision")) return 1;
         review->concerns+=p->concern;
@@ -145,10 +149,10 @@ static int saved_review_read(saved_review *review, const char *row, const char *
 
 /* Compare identity fields, leaving input-dependent logits and prompt hashes in
  * the two complete original observations. Multiple changes remain visible. */
-static int review_differences(const saved_review_file *a, const saved_review_file *b, int same_fact) {
+static int review_differences(const saved_review_file *a, const saved_review_file *b) {
     int differences=a->visual!=b->visual ? 1 : 0;
     const char *as=nj_get(a->input,"source"), *bs=nj_get(b->input,"source");
-    if (!same_fact || !review_same_member(a->input,b->input,"rule_excerpt") ||
+    if (!jov_fact_same(a->fact,b->fact) || !review_same_member(a->input,b->input,"rule_excerpt") ||
         !review_same_member(as,bs,"rules_path") || !review_same_member(as,bs,"rule_first_line") ||
         !review_same_member(as,bs,"rule_last_line")) differences|=2;
     if (a->visual!=b->visual) return differences;
@@ -189,7 +193,7 @@ static int review_reference(FILE *out, const saved_review *r, const char *id, in
     if (complete) {
         if (write_member(out,"observation",r->row)) return 1;
     } else {
-        const char *fields[]={"batch_id","base_commit","head_commit","fact"};
+        const char *fields[]={"batch_id","base_commit","head_commit",r->fact?"fact":"rule_scope"};
         for (int i=0;i<4;i++) if (write_member(out,fields[i],nj_get(r->evidence,fields[i]))) return 1;
         if (write_member(out,"checked_at",nj_get(r->row,"checked_at")) ||
             write_member(out,"summary",nj_get(r->review,"summary")) ||
@@ -217,11 +221,10 @@ static int review_compare(FILE *out, const saved_review *before, const saved_rev
         for (int i=0;i<count;i++) if (right[i]==j) found=1;
         if (!found) { left[count]=-1; right[count++]=j; }
     }
-    int same_fact=jov_fact_same(before->fact,after->fact);
     for (int i=0;i<count;i++) {
         before_votes[i]=left[i]<0?-1:before->files[left[i]].concern;
         after_votes[i]=right[i]<0?-1:after->files[right[i]].concern;
-        differences[i]=left[i]<0 || right[i]<0 ? 0 : review_differences(&before->files[left[i]],&after->files[right[i]],same_fact);
+        differences[i]=left[i]<0 || right[i]<0 ? 0 : review_differences(&before->files[left[i]],&after->files[right[i]]);
         compatible[i]=differences[i]==0;
     }
     if (am_set_var_array("review_before_votes",before_votes,count) || am_set_var_array("review_after_votes",after_votes,count) ||

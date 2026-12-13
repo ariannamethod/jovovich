@@ -125,15 +125,15 @@ static int stage_origin(const jov_fact *origin) {
     return failed;
 }
 
-int jov_memory_select(const char *directory, const char *repository, const char *key,
+int jov_memory_select(int continuing, const char *directory, const char *repository, const char *key,
                       int known_through, int expected_parent, const jov_fact *origin,
                       jov_fact **result, int *writer) {
     *result = NULL;
     int failed = 1;
-    if (jov_journal_open(directory, "rules", origin != NULL, writer) || (origin && stage_origin(origin))) return 1;
-    float args[] = {origin != NULL, (float)known_through, (float)expected_parent};
+    if ((!continuing && jov_journal_open(directory, "rules", origin != NULL, writer)) || (origin && stage_origin(origin))) return 1;
+    float args[] = {origin != NULL, (float)known_through, (float)expected_parent, continuing};
     if (am_set_var_text("repository_name", repository) ||
-        am_set_var_text("fact_key", key) || am_set_var_array("memory_args", args, 3) ||
+        am_set_var_text("fact_key", key) || am_set_var_array("memory_args", args, 4) ||
         am_exec_file("aml/rule-memory.aml")) {
         fprintf(stderr, "AML fact memory: %s\n", am_get_error());
         goto done;

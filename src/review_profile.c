@@ -62,14 +62,9 @@ static int numeric_arg(jov_review_profile *p, long long n) {
     return push(p, text);
 }
 
-typedef struct {
-    char *scope, *key, *path;
-    long long first, last;
-} profile_rule;
-
-static int read_rule(profile_rule *rules, int i, const char *obj) {
+static int read_rule(jov_profile_rule *rules, int i, const char *obj) {
     const char *allowed[] = {"scope", "key", "path", "first", "last", NULL};
-    profile_rule *r = rules + i;
+    jov_profile_rule *r = rules + i;
     if (keys(obj, allowed + !i)) return 1;
     if (i) r->scope = string(obj, "scope");
     r->key = string(obj, "key");
@@ -78,7 +73,7 @@ static int read_rule(profile_rule *rules, int i, const char *obj) {
         !jov_git_path_valid(r->path, 0) || number(obj, "first", 1, INT_MAX, &r->first) ||
         number(obj, "last", r->first, INT_MAX, &r->last)) return 1;
     for (int j = 0; j < i; j++) {
-        const profile_rule *other = rules + j;
+        const jov_profile_rule *other = rules + j;
         if (j && !strcmp(r->scope, other->scope)) return 1;
         if (!strcmp(r->key, other->key) && (strcmp(r->path, other->path) ||
             r->first != other->first || r->last != other->last)) return 1;
@@ -86,8 +81,8 @@ static int read_rule(profile_rule *rules, int i, const char *obj) {
     return 0;
 }
 
-static profile_rule *match_rule(profile_rule *rules, int count, const char *path) {
-    profile_rule *best = rules; /* The unscoped rule is the fallback. */
+jov_profile_rule *jov_match_rule(jov_profile_rule *rules, int count, const char *path) {
+    jov_profile_rule *best = rules; /* The unscoped rule is the fallback. */
     size_t longest = 0;
     for (int i = 1; i < count; i++) {
         const char *scope = rules[i].scope;
@@ -101,30 +96,49 @@ static profile_rule *match_rule(profile_rule *rules, int count, const char *path
     return best;
 }
 
-int jov_profile_select_rule(const char *json, const char *repo, const char *base,
+/* Slot zero is the caller's validated fallback. */
+int jov_rules_read(jov_profile_rule *rules, const char *list, int *count) {
+    int bad = 0;
+    *count = 1;
+    if (!list || *list != '[') return 1;
+    for (const char *v = nj_first(list, &bad); v && !bad; v = nj_next(v, ']', &bad)) {
+        if (*count > JOV_BATCH_MAX_FILES || read_rule(rules, *count, v)) return 1;
+        (*count)++;
+    }
+    return bad;
+}
+
+void jov_rules_free(jov_profile_rule *rules) {
+    for (int i = 0; i <= JOV_BATCH_MAX_FILES; i++) {
+        free(rules[i].scope); free(rules[i].key); free(rules[i].path);
+    }
+}
+
+int jov_profile_select_rule(jov_review_profile *profile, const char *repo, const char *base,
                             const char *head, char **key, char **source) {
-    const char *obj = nj_ws(json), *list = nj_get(obj, "scoped_rules");
+    const char *obj = nj_ws(profile->json), *list = nj_get(obj, "scoped_rules");
     if (!list) return 0;
-    profile_rule rules[1 + JOV_BATCH_MAX_FILES] = {0}, *selected = NULL;
+    jov_profile_rule rules[1 + JOV_BATCH_MAX_FILES] = {0}, *selected = NULL;
     char *snapshot = NULL, *paths = NULL;
     size_t bytes = 0;
-    int count = 1, bad = 0, rc = 1;
-    if (*list != '[' || !source || read_rule(rules, 0, nj_get(obj, "rule"))) goto invalid;
-    for (const char *v = nj_first(list, &bad); v && !bad; v = nj_next(v, ']', &bad)) {
-        if (count > JOV_BATCH_MAX_FILES || read_rule(rules, count, v)) goto invalid;
-        count++;
-    }
-    if (bad) goto invalid;
+    int count, rc = 1;
+    if (!source || read_rule(rules, 0, nj_get(obj, "rule")) ||
+        jov_rules_read(rules, list, &count)) goto invalid;
     if (jov_git_snapshot(repo, base, &snapshot) ||
         !(paths = jov_git_changed_paths(snapshot, base, head, &bytes))) {
         fputs("Cannot select a rule from the Git diff.\n", stderr);
         goto done;
     }
     for (size_t at = 0; at < bytes; at += strlen(paths + at) + 1) {
-        profile_rule *r = match_rule(rules, count, paths + at);
+        jov_profile_rule *r = jov_match_rule(rules, count, paths + at);
         if (selected && strcmp(selected->key, r->key)) {
-            fprintf(stderr, "One batch requires one rule. Changed paths select '%s' and '%s'.\n",
-                    selected->key, r->key);
+            /* Keep the original fallback and the literal selectors in the
+             * saved command. Pack resolves them against its own Git listing. */
+            const char *end = report_json_end(list, 0);
+            char *map = end ? strndup(list, (size_t)(end-list)) : NULL;
+            rc = !map || push(profile, "--scoped-rules") || push(profile, map);
+            if (!rc) profile->scopes = profile->argv[profile->argc-1];
+            free(map);
             goto done;
         }
         selected = r;
@@ -146,9 +160,7 @@ int jov_profile_select_rule(const char *json, const char *repo, const char *base
 invalid:
     fputs("Invalid scoped rule or conflicting definition.\n", stderr);
 done:
-    for (int i = 0; i <= JOV_BATCH_MAX_FILES; i++) {
-        free(rules[i].scope); free(rules[i].key); free(rules[i].path);
-    }
+    jov_rules_free(rules);
     free(paths);
     return jov_remove_git_snapshot(snapshot) || rc;
 }

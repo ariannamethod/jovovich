@@ -89,6 +89,11 @@ static int score_choices(float pair[2]) {
     return 0;
 }
 
+static int visual_batch(const char *line) {
+    const char *schema=nj_get(nj_get(line,"batch"),"schema");
+    return nj_is(schema,"jovovich.git-batch/2") || nj_is(schema,"jovovich.git-batch/4");
+}
+
 static int select_run(const char *line,size_t bytes,void *model,bpe_tokenizer *tok,
                       float *logits,const char *weights,const char *tokenizer) {
     int mode_a;
@@ -171,7 +176,7 @@ int main(int argc,char **argv) {
         if(visual_request) {
             const char *end=report_json_end(visual_request,0);
             if(!with_visual || nj_get(line,"html_state") || !end || *visual_request!='{' ||
-               !nj_is(nj_get(nj_get(line,"batch"),"schema"),"jovovich.git-batch/2"))goto done;
+               !visual_batch(line))goto done;
             char *request=strndup(visual_request,(size_t)(end-visual_request));
             if(!request)goto done;
             status=jov_visual_from_memory(request,strlen(request),preflight?NULL:m,tok,logits,wh,th,with_visual,1);
@@ -235,7 +240,7 @@ int main(int argc,char **argv) {
             }
         }
         if(nj_get(line,"html_state")) {
-            if(!with_visual || !r.source || !nj_is(nj_get(nj_get(line,"batch"),"schema"),"jovovich.git-batch/2") ||
+            if(!with_visual || !r.source || !visual_batch(line) ||
                jov_html_decode(nj_get(line,"html_state"),file,source.head,&html))goto row_done;
             const char *view=jov_html_context(&html,file,rule);
             if(!view || !(model_context=strdup(view)))goto row_done;

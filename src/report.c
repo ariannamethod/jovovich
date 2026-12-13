@@ -48,10 +48,12 @@ static int parse(input*p,int index,const report_options *opts) {
     const char*s=nj_get(p->row,"source"),*b=nj_get(p->row,"batch");
     for(int i=0;i<6;i++)p->origin[i]=nj_string(nj_get(s,source_keys[i]));
     int first,last,position;
-    p->version=eq(b,"schema","jovovich.git-batch/2")?2:1;
+    p->version=eq(b,"schema","jovovich.git-batch/4")?4:
+               eq(b,"schema","jovovich.git-batch/3")?3:
+               eq(b,"schema","jovovich.git-batch/2")?2:1;
     if(!eq(s,"kind","git") || number(s,"rule_first_line",&first) || number(s,"rule_last_line",&last) ||
        (p->version==1 && !eq(b,"schema","jovovich.git-batch/1")) || !eq(b,"scope","all_changed_paths") ||
-       (p->version==2)!=!!opts->visual_memory ||
+       (p->version%2==0)!=!!opts->visual_memory ||
        number(b,"index",&position) || position!=index || number(b,"count",&p->count) || p->count<1 || p->count>JOV_BATCH_MAX_FILES)return 1;
     p->batch=nj_string(nj_get(b,"id"));
     p->item=(jov_batch_item){.file=p->file,.id=p->id,.source={p->origin[0],p->origin[1],p->origin[2],p->origin[3],p->origin[4],p->origin[5],first,last}};
@@ -73,6 +75,7 @@ static int parse(input*p,int index,const report_options *opts) {
         if(!opts->visual_memory || nj_get(p->row,"trace_evidence") ||
            jov_visual_batch_load(&p->visual,opts->visual_memory,request,opts->visual_scope,opts->visual_pr,p->origin[0],p->origin[1]) ||
            strcmp(p->visual.file,p->file))return 1;
+        if (p->version==4 && !jov_visual_rule_matches(&p->visual,p->origin[2],first,last,p->rule)) return 1;
         p->item.visual=p->visual.digest;
     }
     return 0;
@@ -190,6 +193,7 @@ int main(int argc,char **argv) {
     int json=opts.json;
     int rc=1,count=0,bad=0,policy=0,visual_count=0,text_count=0,visual_concerns=0;size_t total=0;FILE*batch=fopen(argv[1],"rb"),*answers=fopen(argv[2],"rb"),*out=NULL;
     char*manifest=nj_load(manifest_path,NULL),*extra=NULL,*results[JOV_BATCH_MAX_FILES]={0};
+    const jov_fact *facts[JOV_BATCH_MAX_FILES]={0};
     input inputs[JOV_BATCH_MAX_FILES]={{0}};jov_batch_item items[JOV_BATCH_MAX_FILES];float flags[JOV_BATCH_MAX_FILES];char digest[65], readout[65]={0};
     am_init();am_persistent_mode(1);
     if(!batch || !answers || !manifest)goto done;
@@ -198,12 +202,19 @@ int main(int argc,char **argv) {
         if(count==JOV_BATCH_MAX_FILES){free(s);bad=1;break;}
         input*p=inputs+count;p->row=s;
         if(parse(p,count,&opts))goto done;
-        if(count && (p->version!=inputs[0].version || p->count!=inputs[0].count || strcmp(p->batch,inputs[0].batch) || !same_policy(p,inputs)))goto done;
+        if(count && (p->version!=inputs[0].version || p->count!=inputs[0].count || strcmp(p->batch,inputs[0].batch) || (p->version<=2 && !same_policy(p,inputs))))goto done;
         for(int i=0;i<count;i++)if(!strcmp(p->file,inputs[i].file) || (p->visual.id && inputs[i].visual.id && !strcmp(p->visual.id,inputs[i].visual.id)))goto done;
         visual_count+=p->visual.request!=NULL;
-        items[count]=p->item;count++;
+        facts[count]=p->fact;items[count]=p->item;count++;
     }
-    if(bad || !count || (!!visual_count)!=!!opts.visual_memory || count!=inputs[0].count || jov_batch_digest_fact(items,count,inputs[0].fact,digest) || strcmp(digest,inputs[0].batch))goto done;
+    int per_file=inputs[0].version>2;
+    if(bad || !count || (!!visual_count)!=!!opts.visual_memory || count!=inputs[0].count ||
+       (per_file ? jov_batch_digest_rules(items,count,facts,digest) :
+                   jov_batch_digest_fact(items,count,facts[0],digest)) || strcmp(digest,inputs[0].batch))goto done;
+    if (per_file && opts.count) {
+        fputs("Standalone replay findings require one shared rule.\n",stderr);
+        goto done;
+    }
     if(verify_html(inputs,count))goto done;
     if (opts.pr_metadata) {
         if (jov_pr_read(&pr,opts.pr_scope,opts.pr_metadata,inputs[0].origin[0],inputs[0].origin[1],inputs[0].fact,NULL))goto done;
@@ -258,9 +269,21 @@ int main(int argc,char **argv) {
     if(json) {
     fprintf(out,"{\"schema\":\"jovovich.review-report/%d\",\"scope\":\"all_changed_paths\",",visual_count?2:1);json_field(out,"batch_id",digest);
     fputc(',',out);json_field(out,"base_commit",inputs[0].origin[0]);fputc(',',out);json_field(out,"head_commit",inputs[0].origin[1]);
+    if(per_file) fputs(",\"rule_scope\":\"per_file\"",out);
     if(visual_count) {
         fputc(',',out);json_field(out,"repository",opts.visual_scope);fprintf(out,",\"pull_request\":%d,\"visual_summary\":{\"reviewed_files\":%d,\"concern_files\":%d,\"clean_files\":%d}",opts.visual_pr,visual_count,visual_concerns,visual_count-visual_concerns);
-        if(inputs[0].fact){fputs(",\"fact\":",out);jov_fact_json(out,inputs[0].fact);}
+        if (per_file) {
+            /* Visual answers carry the comparison rule, but no AML fact key. */
+            fputs(",\"visual_facts\":[",out);
+            int emitted=0;
+            for (int i=0;i<count;i++) if (inputs[i].visual.request) {
+                if (emitted++) fputc(',',out);
+                fputc('{',out); json_field(out,"file",inputs[i].file);
+                fputs(",\"fact\":",out); jov_fact_json(out,facts[i]); fputc('}',out);
+            }
+            fputc(']',out);
+        }
+        if(!per_file && inputs[0].fact){fputs(",\"fact\":",out);jov_fact_json(out,inputs[0].fact);}
     }
     if(report_findings(out,&opts,inputs,count,&pr))goto done;
     if(policy){fputc(',',out);json_field(out,"boundary_policy","signed-int-comparison/1");}
@@ -302,7 +325,7 @@ int main(int argc,char **argv) {
         fprintf(out,"**JOVOVICH · %s**%s\n\nReviewed files: %d · CONCERN: %d · CLEAN: %d\n\nBatch: `%s`\n",
                 verdict,(checked_runs || opts.count)?" (model vote)":"",count,concern,count-concern,digest);
         if(visual_count)fprintf(out,"\nVisual files: %d · CONCERN: %d · CLEAN: %d\n",visual_count,visual_concerns,visual_count-visual_concerns);
-        if(visual_count && !text_count && inputs[0].fact) {
+        if(!per_file && visual_count && !text_count && inputs[0].fact) {
             const jov_fact *f=inputs[0].fact;
             fputs("\nRemembered rule: ",out);jov_markdown_text(out,f->repository,0);
             fputs(" / ",out);jov_markdown_text(out,f->key,0);
@@ -353,9 +376,9 @@ int main(int argc,char **argv) {
     if(!opts.count && opts.pr_metadata) {
         char *saved=model_review(inputs,results,count,concern,visual_count,visual_concerns,verdict);
         int failed=!saved || (opts.compare_previous ?
-            jov_pr_record_review_report(opts.memory,&pr,inputs[0].fact,digest,
+            jov_pr_record_review_report(opts.memory,&pr,per_file?NULL:inputs[0].fact,digest,
                                        inputs[0].origin[0],inputs[0].origin[1],saved,out,json) :
-            jov_pr_record_review(opts.memory,&pr,inputs[0].fact,digest,inputs[0].origin[0],inputs[0].origin[1],saved));
+            jov_pr_record_review(opts.memory,&pr,per_file?NULL:inputs[0].fact,digest,inputs[0].origin[0],inputs[0].origin[1],saved));
         free(saved);if(failed)goto done;
     }
     char buf[8192];size_t n;while((n=fread(buf,1,sizeof(buf),out)))if(fwrite(buf,1,n,stdout)!=n)break;
