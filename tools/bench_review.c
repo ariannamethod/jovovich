@@ -1,8 +1,7 @@
-/* Time one fresh reviewer and five serial requests to the same process. */
+/* Time the first answer and five subsequent arrivals in one review batch. */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <math.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +13,7 @@
 #include "json.h"
 #include "report_json.h"
 
-enum { WARM_RUNS = 5 };
+enum { BATCH_SIZE = 6 };
 static const char input_path[] = "examples/run-selection/git-input.jsonl";
 static const char answer_path[] = "examples/run-selection/git-answer.jsonl";
 
@@ -82,37 +81,43 @@ int main(int argc, char **argv) {
         setenv("VECLIB_MAXIMUM_THREADS", "4", 1)) { perror("setenv"); return 1; }
     struct utsname host;
     if (uname(&host)) { perror("uname"); return 1; }
-    int in[2], out[2];
-    if (pipe(in) || pipe(out)) { perror("pipe"); return 1; }
+    /* The reviewer preflights through EOF before emitting anything. Give it
+     * a complete input independent of the capacity of either pipe. */
+    FILE *batch = tmpfile();
+    if (!batch) { perror("tmpfile"); return 1; }
+    for (int i = 0; i < BATCH_SIZE; i++) {
+        if (fwrite(input, 1, size, batch) != size) { perror("review input"); return 1; }
+    }
+    if (fflush(batch) || fseek(batch, 0, SEEK_SET)) { perror("review input"); return 1; }
+    int out[2];
+    if (pipe(out)) { perror("pipe"); return 1; }
     double start = now_ms();
     pid_t child = fork();
     if (child < 0) { perror("fork"); return 1; }
     if (!child) {
-        if (dup2(in[0], STDIN_FILENO) < 0 || dup2(out[1], STDOUT_FILENO) < 0) _exit(126);
-        if (in[0] != STDIN_FILENO) close(in[0]);
-        close(out[0]); close(in[1]); close(out[1]);
+        if (dup2(fileno(batch), STDIN_FILENO) < 0 || dup2(out[1], STDOUT_FILENO) < 0) _exit(126);
+        if (fileno(batch) != STDIN_FILENO) close(fileno(batch));
+        close(out[0]); close(out[1]);
         execl("./build/jovovich", "jovovich", argv[1], argv[2], "--json",
               "--canonical-boundaries", (char *)NULL);
         perror("./build/jovovich");
         _exit(127);
     }
-    close(in[0]); close(out[1]);
-    signal(SIGPIPE, SIG_IGN);
-    FILE *requests = fdopen(in[1], "w"), *answers = fdopen(out[0], "r");
-    int ok = requests && answers;
-    if (!ok) perror("fdopen");
-    char *row = NULL;
-    size_t capacity = 0;
-    double samples[1 + WARM_RUNS];
-    for (int i = 0; ok && i <= WARM_RUNS; i++) {
-        if (i) start = now_ms();
-        if (fputs(input, requests) == EOF || fflush(requests)) { perror("review input"); ok = 0; break; }
-        ssize_t n = getline(&row, &capacity, answers);
-        samples[i] = now_ms() - start;
-        ok = n > 0 && row[n-1] == '\n' && (size_t)n == strlen(row) && matches_reference(row, ref);
-        if (!ok) fprintf(stderr, "Review %d missing or different from %s\n", i + 1, answer_path);
+    close(out[1]);
+    int ok = fclose(batch) == 0;
+    FILE *answers = fdopen(out[0], "r");
+    if (!answers) { perror("fdopen"); ok = 0; }
+    char *rows[BATCH_SIZE] = {0};
+    double samples[BATCH_SIZE], previous = start;
+    for (int i = 0; ok && i < BATCH_SIZE; i++) {
+        size_t capacity = 0;
+        ssize_t n = getline(&rows[i], &capacity, answers);
+        double arrived = now_ms();
+        samples[i] = arrived - previous;
+        previous = arrived;
+        ok = n > 0 && rows[i][n-1] == '\n' && (size_t)n == strlen(rows[i]);
+        if (!ok) fprintf(stderr, "Review %d missing or incomplete\n", i + 1);
     }
-    if (requests) { if (fclose(requests)) ok = 0; } else close(in[1]);
     if (answers) {
         if (ok && (fgetc(answers) != EOF || ferror(answers))) {
             fputs("Unexpected output after the last review.\n", stderr); ok = 0;
@@ -122,18 +127,27 @@ int main(int argc, char **argv) {
     int status;
     pid_t waited;
     do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
-    free(row); free(ref); free(input);
+    /* Keep reference parsing out of the measured intervals. */
+    for (int i = 0; i < BATCH_SIZE; i++) {
+        if (ok && !matches_reference(rows[i], ref)) {
+            fprintf(stderr, "Review %d differs from %s\n", i + 1, answer_path);
+            ok = 0;
+        }
+        free(rows[i]);
+    }
+    free(ref); free(input);
     if (!ok || waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) return 1;
 
-    fputs("{\"schema\":\"jovovich.review-latency/1\",", stdout);
+    fputs("{\"schema\":\"jovovich.review-latency/2\",", stdout);
     json_field(stdout, "system", host.sysname); fputc(',', stdout);
     json_field(stdout, "release", host.release); fputc(',', stdout);
     json_field(stdout, "arch", host.machine); fputc(',', stdout);
     json_field(stdout, "reference", answer_path); fputc(',', stdout);
     json_field(stdout, "reference_sha256", reference_hash);
-    printf(",\"requested_threads\":4,\"first_answer_ms\":%.3f,\"resident_ms\":[", samples[0]);
-    for (int i = 1; i <= WARM_RUNS; i++) printf("%s%.3f", i > 1 ? "," : "", samples[i]);
-    qsort(samples + 1, WARM_RUNS, sizeof(samples[0]), compare_ms);
-    printf("],\"resident_median_ms\":%.3f}\n", samples[1 + WARM_RUNS / 2]);
+    printf(",\"requested_threads\":4,\"batch_size\":%d,\"batch_ms\":%.3f,"
+           "\"first_answer_ms\":%.3f,\"inter_answer_ms\":[", BATCH_SIZE, previous - start, samples[0]);
+    for (int i = 1; i < BATCH_SIZE; i++) printf("%s%.3f", i > 1 ? "," : "", samples[i]);
+    qsort(samples + 1, BATCH_SIZE - 1, sizeof(samples[0]), compare_ms);
+    printf("],\"inter_answer_median_ms\":%.3f}\n", samples[1 + (BATCH_SIZE - 1) / 2]);
     return fflush(stdout) || ferror(stdout);
 }
