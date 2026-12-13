@@ -35,6 +35,16 @@ int jov_visual_batch_load(jov_visual_batch *v,const char *memory,const char *req
 bad:
     jov_visual_batch_free(v);return 1;
 }
+int jov_visual_rule_matches(const jov_visual_batch *v,const char *path,int first,int last,const char *quote) {
+    const char *rule=nj_get(v->comparison,"rule");
+    char *file=nj_string(nj_get(rule,"path")), *text=nj_string(nj_get(rule,"quote"));
+    long long a,b;
+    int ok=file && text && !strcmp(file,path) && !strcmp(text,quote) &&
+           !nj_int(nj_get(rule,"first"),&a) && !nj_int(nj_get(rule,"last"),&b) && a==first && b==last;
+    free(file);free(text);
+    return ok;
+}
+
 static int same(const char *a,const char *ak,const char *b,const char *bk) {
     char *s=nj_string(nj_get(b,bk));int ok=s && nj_is(nj_get(a,ak),s);free(s);return ok;
 }

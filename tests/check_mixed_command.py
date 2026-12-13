@@ -55,6 +55,7 @@ for index, line in enumerate(lines):
     def git(*args): return run(['git', '-C', repo, *args]).decode().strip()
     git('init', '-q'); git('config', 'user.name', 'Mixed command fixture'); git('config', 'user.email', 'fixture@example.invalid')
     (repo / 'RULES.md').write_text('Buttons and program output must say Save.\n')
+    (repo / 'COPY.md').write_bytes((repo / 'RULES.md').read_bytes())
     commits, receipts = [], []
     image_path = 'a-screen $(touch PWNED).ppm'
     for i, label in enumerate(('Delete', 'Save', 'Save')):
@@ -153,6 +154,27 @@ else:
     for fault in ('failed','incomplete','altered'):
         run(args(fault),ok=False,env={'JOV_MIXED_FAULT':fault})
         assert not (work/fault/'report.json').exists() and snapshots() == stable
+
+    if profile:
+        # Bind the image and its comparison to the same source. The two
+        # measured rows keep their individual traces and signatures.
+        n = calls()
+        original = json.loads(config.read_text())
+        other = dict(scope='panel.html',key='panel',path='COPY.md',first=1,last=1)
+        wrong = dict(other,scope=image_path,key='image')
+        config.write_text(encode(dict(original,scoped_rules=[wrong])))
+        run(args('wrong-image',remember=True),ok=False)
+        assert b'different scoped rule' in (work/'wrong-image/packed.jsonl.stderr').read_bytes()
+        assert snapshots()==stable and calls()==n
+        config.write_text(encode(dict(original,scoped_rules=[other])))
+        scoped = json.loads(run(args('several',remember=True)))
+        assert scoped['rule_scope']=='per_file' and len(scoped['signatures'])==2
+        assert scoped['visual_facts'][0]['file']==image_path
+        assert scoped['visual_facts'][0]['fact']['key']=='output-rule'
+        assert [f['reasons'] for f in scoped['review_comparison']['files']]==[[],['rule_changed'],[]]
+        assert json.loads(run(args('several-again')))['summary']==scoped['summary']
+        assert b'COPY.md' in run([ROOT/'build/jovovich-review','--show',work/'several','--html'])
+        config.write_text(encode(original))
 
     # A PR with only a modified image also runs, without a text/signature pass.
     only = copy.deepcopy(request); only['compare'].update(before=receipts[1]['sequence'],after=receipts[2]['sequence'])

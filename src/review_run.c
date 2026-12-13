@@ -196,10 +196,10 @@ int jov_run_resume(jov_review_run *r, const char *source, const char *dest, int 
     request = read_file(old->dir, "request.json", JOV_BATCH_MAX_BYTES, &n);
     end = request && !memchr(request, 0, n) ? report_json_end(request, 0) : NULL;
     if (!end || *nj_ws(end) || *nj_ws(request) != '[') goto done;
-    *argv = calloc(17 + 4 * JOV_BATCH_MAX_FILES, sizeof(**argv));
+    *argv = calloc(19 + 4 * JOV_BATCH_MAX_FILES, sizeof(**argv));
     if (!*argv) goto done;
     for (const char *v = nj_first(request, &parse_bad); v && !parse_bad; v = nj_next(v, ']', &parse_bad)) {
-        if (*argc == 16 + 4 * JOV_BATCH_MAX_FILES) goto done;
+        if (*argc == 18 + 4 * JOV_BATCH_MAX_FILES) goto done;
         char *s = nj_string(v); if (!s) goto done;
         (*argv)[(*argc)++] = s;
     }

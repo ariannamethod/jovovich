@@ -127,7 +127,8 @@ static char *evidence(FILE *findings, const jov_fact *fact, const char *batch, c
     json_field(out, landing ? "source_batch_id" : "batch_id", batch);
     fputc(',', out); json_field(out, "base_commit", base);
     fputc(',', out); json_field(out, "head_commit", head);
-    fputs(",\"fact\":", out); jov_fact_json(out, fact);
+    if (fact) { fputs(",\"fact\":", out); jov_fact_json(out, fact); }
+    else fputs(",\"rule_scope\":\"per_file\"", out);
     fputs(",\"findings\":[", out);
     int count = 0;
     ssize_t n;
@@ -217,7 +218,7 @@ int jov_pr_record(const char *directory, const jov_pr *pr, const jov_fact *fact,
 static int record_review(const char *directory, const jov_pr *pr, const jov_fact *fact,
                          const char *batch, const char *base, const char *head, const char *review, FILE *report, int json) {
     const char *end=review?report_json_end(review,0):NULL;
-    if(!fact || *pr->landing.commit || !end || *nj_ws(end) || strlen(review)>AM_MAX_STRING_BYTES ||
+    if(*pr->landing.commit || !end || *nj_ws(end) || strlen(review)>AM_MAX_STRING_BYTES ||
        (!nj_is(nj_get(review,"schema"),"jovovich.mixed-review/1") &&
         !nj_is(nj_get(review,"schema"),"jovovich.text-review/1")))return 1;
     return record(directory,pr,fact,batch,base,head,NULL,NULL,review,report,json);

@@ -4,6 +4,7 @@
 #include "hash.h"
 #include "review.h"
 #include "batch.h"
+#include "review_profile.h"
 #include "facts.h"
 #include "git_snapshot.h"
 #include "visual_batch.h"
@@ -111,6 +112,7 @@ done:
 static int usage(void) {
     fputs("Usage: jovovich-pack [--remember DIR REPOSITORY KEY [--supersedes N]] [--with-visual MEMORY OWNER/REPO PR REQUESTS] [--all] REPO BASE HEAD RULES_PATH [FILE] [FIRST LAST]\n"
           "       jovovich-pack --recall DIR REPOSITORY KEY [--as-of N] [--require-rule PATH FIRST LAST] [--all] REPO BASE HEAD [FILE]\n"
+          "       For --remember or --recall with --require-rule, place --scoped-rules JSON_ARRAY before --all.\n"
           "       jovovich-pack --fact DIR REPOSITORY KEY [--as-of N]\n", stderr);
     return 2;
 }
@@ -126,6 +128,48 @@ static int capture_html(packed *p,const char *repo,const char *head) {
        memchr(p->html.content,0,n) || hash_bytes(p->html.content,n,p->html.sha256))return 1;
     AM_String *text=am_string_new(p->html.content);if(!text)return 1;
     am_string_free(text);return jov_html_hash(&p->html);
+}
+
+/* One binding per distinct key. Files sharing a key reuse the same fact,
+ * including its clock, and the same base blob and selected bytes. */
+typedef struct {
+    const char *key, *path;
+    int first, last;
+    char *blob, *quote, hash[65];
+    jov_fact *fact;
+} binding;
+
+static int bind_rule(binding *r, const char *repo, const char *base, const char *head,
+                     const char *directory, const char *repository, int remember, int recall,
+                     int horizon, int parent, int continuing, int *writer) {
+    size_t n;
+    if (recall) {
+        if (jov_memory_select(continuing,directory,repository,r->key,horizon,0,NULL,&r->fact,writer)) return 1;
+        const jov_fact *f = r->fact;
+        if (r->path && (strcmp(r->path, f->path) || r->first != f->first || r->last != f->last)) {
+            fputs("Remembered rule has a different source path or line range.\n", stderr);
+            return 1;
+        }
+        r->path=f->path; r->first=f->first; r->last=f->last;
+        char *ancestor=git_read(repo,(const char *[]){"merge-base","--is-ancestor",f->base,base,NULL},&n);
+        if (!ancestor) { fputs("Remembered rule comes from a different Git history.\n",stderr); return 1; }
+        free(ancestor);
+    }
+    if (!r->path || !tree_path(r->path) || !(r->blob=jov_git_rule_blob(repo,base,r->path))) return 1;
+    char *text=git_read(repo,(const char*[]){"cat-file","blob",r->blob,NULL},&n);
+    if (text && n && !memchr(text,0,n)) r->quote=select_lines(text,n,r->first,&r->last);
+    free(text);
+    if (!r->quote || hash_bytes(r->quote,strlen(r->quote),r->hash)) return 1;
+    if (recall && strcmp(r->quote,r->fact->quote)) {
+        fputs("Remembered rule differs at the selected Git base. Record its correction explicitly.\n",stderr);
+        return 1;
+    }
+    if (remember) {
+        jov_fact origin={.base=(char *)base,.head=(char *)head,.path=(char *)r->path,
+                         .quote=r->quote,.first=r->first,.last=r->last};
+        return jov_memory_select(continuing,directory,repository,r->key,-1,parent,&origin,&r->fact,writer);
+    }
+    return 0;
 }
 
 int main(int argc,char **argv) {
@@ -158,43 +202,51 @@ int main(int argc,char **argv) {
             expected_first > expected_last) return usage();
         expected_path = args[1]; args += 4; nargs -= 4;
     }
+    const char *scopes = NULL;
+    if (nargs >= 2 && !strcmp(args[0],"--scoped-rules")) {
+        scopes=args[1]; args+=2; nargs-=2;
+    }
     if(nargs>0 && !strcmp(args[0],"--with-visual")) {
         if(nargs<5 || integer(args[3],&visual_pr))return usage();
         visual_memory=args[1];visual_scope=args[2];visual_requests=args[4];args+=5;nargs-=5;
     }
     int all = nargs > 0 && !strcmp(args[0], "--all");
     if(visual_memory && (!all || fact_only))return usage();
+    if(scopes && (!all || (!remember && !expected_path) || parent))return usage();
     if (all) { args++; nargs--; }
     int required = 3 + !recall + !all;
     if (fact_only ? (all || nargs != 0) :
         (nargs != required && (recall || nargs != required + 2))) return usage();
 
-    int rc=1,first=1,last=0,count=0,writer=-1;size_t n=0,rules_len=0;
+    int rc=1,first=1,last=0,count=0,writer=-1;size_t n=0;
     const char *repo = fact_only ? NULL : args[0];
-    const char *rules_path = recall || fact_only ? NULL : args[3];
-    char *private_repo=NULL,*base=NULL,*head=NULL,*blob=NULL,*rules=NULL,*selected=NULL,*list=NULL;
+    const char *rules_path = recall || fact_only ? expected_path : args[3];
+    char *private_repo=NULL,*base=NULL,*head=NULL,*list=NULL;
     packed records[JOV_BATCH_MAX_FILES]={{0}};jov_batch_item items[JOV_BATCH_MAX_FILES]={{0}};FILE*out=NULL;
-    jov_fact *fact = NULL;
+    binding bindings[JOV_BATCH_MAX_FILES]={0}, *row_rule[JOV_BATCH_MAX_FILES];
+    const jov_fact *facts[JOV_BATCH_MAX_FILES]={0};
+    jov_profile_rule rules[1+JOV_BATCH_MAX_FILES]={0};
+    int rule_count=0, used=0;
     jov_visual_batch visual[JOV_BATCH_MAX_FILES]={{0}};
     int visual_count=0,visual_index[JOV_BATCH_MAX_FILES],visual_used[JOV_BATCH_MAX_FILES]={0};
     for(int i=0;i<JOV_BATCH_MAX_FILES;i++)visual_index[i]=-1;
     am_init(); am_persistent_mode(1);
-    if (recall || fact_only) {
-        if (jov_memory_select(directory, repository, key, horizon, 0, NULL, &fact, &writer)) goto done;
-        if (fact_only) {
-            jov_fact_json(stdout, fact);
-            rc = fputc('\n', stdout) == EOF || fflush(stdout);
-            goto done;
-        }
-        rules_path = fact->path; first = fact->first; last = fact->last;
-        if (expected_path && (strcmp(expected_path, rules_path) ||
-                              expected_first != first || expected_last != last)) {
-            fputs("Remembered rule has a different source path or line range.\n", stderr);
-            goto done;
-        }
+    if (fact_only) {
+        if (jov_memory_select(0,directory,repository,key,horizon,0,NULL,&bindings[0].fact,&writer)) goto done;
+        jov_fact_json(stdout,bindings[0].fact);
+        rc = fputc('\n', stdout) == EOF || fflush(stdout);
+        goto done;
     }
+    if (recall) { first=expected_first; last=expected_last; }
     if(nargs == required + 2 && (integer(args[required],&first) || integer(args[required+1],&last)))goto done;
-    if(!tree_path(rules_path) || !(base=resolve(repo,args[1])) || !(head=resolve(repo,args[2])))goto done;
+    if(scopes) {
+        const char *end=report_json_end(scopes,0);
+        if (!end || *nj_ws(end) || !jov_fact_name_valid(key) || !jov_git_path_valid(rules_path,0) ||
+            first<1 || last<first || strlen(scopes)>65536) goto done;
+        rules[0]=(jov_profile_rule){.key=strdup(key),.path=strdup(rules_path),.first=first,.last=last};
+        if (!rules[0].key || !rules[0].path || jov_rules_read(rules,nj_ws(scopes),&rule_count)) goto done;
+    }
+    if(!(base=resolve(repo,args[1])) || !(head=resolve(repo,args[2])))goto done;
     if(visual_memory) {
         FILE *requests=fopen(visual_requests,"rb");if(!requests)goto done;
         size_t bytes=0;int bad=0;char *row;
@@ -210,19 +262,6 @@ int main(int argc,char **argv) {
     }
     if(jov_git_snapshot(repo,base,&private_repo))goto done;
     repo=private_repo; attr_commit=base;
-    if (recall) {
-        char *ancestor = git_read(repo, (const char *[]){"merge-base", "--is-ancestor", fact->base, base, NULL}, &n);
-        if (!ancestor) { fputs("Remembered rule comes from a different Git history.\n", stderr); goto done; }
-        free(ancestor);
-    }
-    blob=jov_git_rule_blob(repo,base,rules_path);
-    if(!blob)goto done;
-    rules=git_read(repo,(const char*[]){"cat-file","blob",blob,NULL},&rules_len);
-    if(!rules || !rules_len || memchr(rules,0,rules_len) || !(selected=select_lines(rules,rules_len,first,&last)))goto done;
-    if (recall && strcmp(selected, fact->quote)) {
-        fputs("Remembered rule differs at the selected Git base. Record its correction explicitly.\n", stderr);
-        goto done;
-    }
     if(all) {
         list=jov_git_changed_paths(repo,base,head,&n);
         if(!list)goto done;
@@ -235,37 +274,52 @@ int main(int argc,char **argv) {
         if(!*file || !(records[0].file=strdup(file)))goto done;
         count=1;
     }
-    char rh[65],batch_id[65];if(hash_bytes(selected,strlen(selected),rh))goto done;
+    char batch_id[65];
     size_t total=0;
     for(int i=0;i<count;i++) {
+        const jov_profile_rule *match=scopes?jov_match_rule(rules,rule_count,records[i].file):NULL;
+        const char *chosen=match?match->key:key;
+        int j=0;
+        while (j<used && scopes && strcmp(bindings[j].key,chosen)) j++;
+        if (j==used) {
+            bindings[j]=(binding){.key=chosen,.path=match?match->path:rules_path,
+                .first=match?(int)match->first:first,.last=match?(int)match->last:last};
+            if (bind_rule(bindings+j,repo,base,head,directory,repository,remember,recall,
+                          horizon,parent,j!=0,&writer)) goto done;
+            used++;
+        }
+        binding *r=row_rule[i]=bindings+j;
+        facts[i]=r->fact;
         for(int j=0;j<visual_count;j++)if(!strcmp(records[i].file,visual[j].file)){visual_index[i]=j;visual_used[j]=1;}
-        if(prepare(records+i,repo,base,head,selected,visual_index[i]>=0))goto done;
+        if (scopes && visual_index[i]>=0 &&
+            !jov_visual_rule_matches(visual+visual_index[i],r->path,r->first,r->last,r->quote)) {
+            fputs("Visual comparison uses a different scoped rule.\n",stderr);
+            goto done;
+        }
+        if(prepare(records+i,repo,base,head,r->quote,visual_index[i]>=0))goto done;
         if(visual_memory && visual_index[i]<0 && capture_html(records+i,repo,head))goto done;
         total+=strlen(records[i].context)+strlen(records[i].diff);
         if(records[i].html.content)total+=strlen(records[i].html.content);
         if(total>JOV_BATCH_MAX_BYTES)goto done;
-        items[i]=(jov_batch_item){.file=records[i].file,.id=records[i].id,.source={base,head,rules_path,blob,rh,records[i].diff_hash,first,last},
+        items[i]=(jov_batch_item){.file=records[i].file,.id=records[i].id,.source={base,head,r->path,r->blob,r->hash,records[i].diff_hash,r->first,r->last},
             .visual=visual_index[i]>=0?visual[visual_index[i]].digest:NULL,
             .html=records[i].html.content?records[i].html.digest:NULL};
         if(jov_source_validate(&items[i].source))goto done;
     }
     for(int j=0;j<visual_count;j++)if(!visual_used[j])goto done;
-    if (remember) {
-        jov_fact origin = {.base=base, .head=head, .path=(char *)rules_path, .quote=selected, .first=first, .last=last};
-        if (jov_memory_select(directory, repository, key, -1, parent, &origin, &fact, &writer)) goto done;
-    }
-    if(visual_memory && fact && strcmp(fact->repository,visual_scope))goto done;
-    if(all && jov_batch_digest_fact(items,count,fact,batch_id))goto done;
+    if (visual_memory && facts[0] && strcmp(facts[0]->repository,visual_scope)) goto done;
+    if (all && (used>1 ? jov_batch_digest_rules(items,count,facts,batch_id) :
+                          jov_batch_digest_fact(items,count,facts[0],batch_id))) goto done;
     out=tmpfile();if(!out)goto done;
     for(int i=0;i<count;i++) {
         packed*p=records+i;long start=ftell(out);
         fputc('{',out);json_field(out,"id",p->id);fputc(',',out);json_field(out,"file",p->file);fputc(',',out);
-        json_field(out,"context",p->context);fputc(',',out);json_field(out,"rule_excerpt",selected);fputc(',',out);
+        json_field(out,"context",p->context);fputc(',',out);json_field(out,"rule_excerpt",row_rule[i]->quote);fputc(',',out);
         json_field(out,"change_excerpt",p->diff);fputs(",\"source\":",out);jov_source_json(out,&items[i].source);
-        if (fact) { fputs(",\"fact\":", out); jov_fact_json(out, fact); }
+        if (facts[i]) { fputs(",\"fact\":", out); jov_fact_json(out, facts[i]); }
         if(visual_index[i]>=0)fprintf(out,",\"visual_request\":%s",visual[visual_index[i]].request);
         if(p->html.content){fputs(",\"html_state\":",out);jov_html_json(out,&p->html);}
-        if(all){fprintf(out,",\"batch\":{\"schema\":\"jovovich.git-batch/%d\",\"scope\":\"all_changed_paths\",",visual_memory?2:1);json_field(out,"id",batch_id);fprintf(out,",\"index\":%d,\"count\":%d}",i,count);}
+        if(all){fprintf(out,",\"batch\":{\"schema\":\"jovovich.git-batch/%d\",\"scope\":\"all_changed_paths\",",(visual_memory?2:1)+(used>1?2:0));json_field(out,"id",batch_id);fprintf(out,",\"index\":%d,\"count\":%d}",i,count);}
         fputs("}\n",out);long end=ftell(out);
         if(start<0 || end<start || end-start>1048576 || (unsigned long)end>JOV_BATCH_MAX_BYTES || ferror(out))goto done;
     }
@@ -281,8 +335,11 @@ done:
     if(rc && !fact_only)fprintf(stderr,"Could not pack Git review (256 KiB per Git read, 64 paths, 16 MiB total)\n");
     if (jov_remove_git_snapshot(private_repo))rc=1;
     if (writer >= 0) close(writer);
-    jov_fact_free(fact);
+    jov_rules_free(rules);
+    for (int i=0;i<JOV_BATCH_MAX_FILES;i++) {
+        jov_fact_free(bindings[i].fact);free(bindings[i].blob);free(bindings[i].quote);
+    }
     if(out && fclose(out))rc=1;
     for(int i=0;i<JOV_BATCH_MAX_FILES;i++){free(records[i].file);free(records[i].diff);free(records[i].context);jov_html_free(&records[i].html);jov_visual_batch_free(visual+i);}
-    am_persistent_mode(0);free(base);free(head);free(blob);free(rules);free(selected);free(list);return rc?1:0;
+    am_persistent_mode(0);free(base);free(head);free(list);return rc?1:0;
 }

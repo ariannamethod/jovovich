@@ -7,7 +7,7 @@
 
 #define FILES 64
 typedef struct {
-    const char *row, *signature, *execution;
+    const char *row, *signature, *execution, *rule_fact;
     char *file, *rule, *diff;
     double concern, clean;
     int flagged, visual;
@@ -197,6 +197,16 @@ static int render_file(FILE *out, file_view *v, int shared_rule) {
         fputs("<p class=\"signature\">", out); if (text(out, nj_get(v->signature, "text"))) return 1; fputs("</p>", out);
         if (!nj_is(nj_get(v->signature, "status"), "generated")) fputs("<p class=\"fallback\">Factual fallback</p>", out);
     }
+    if (v->rule_fact) {
+        const char *source=nj_get(v->rule_fact,"origin");
+        long long first,last;
+        fputs("<p class=\"context\">",out);
+        if (text(out,nj_get(v->rule_fact,"key"))) return 1;
+        fputs(" · ",out);
+        if (text(out,nj_get(source,"rules_path")) || nj_int(nj_get(source,"rule_first_line"),&first) ||
+            nj_int(nj_get(source,"rule_last_line"),&last)) return 1;
+        fprintf(out,":%lld–%lld</p>",first,last);
+    }
     if (!shared_rule) { fputs("<div class=\"rule\"><p class=\"eyebrow\">Rule</p><blockquote>", out); escape(out, v->rule); fputs("</blockquote></div>", out); }
     fputs("<details><summary>Change &amp; evidence</summary>", out);
     if (v->diff) {
@@ -235,14 +245,30 @@ int jov_report_html(FILE *destination, const char *report, const char *metadata)
         !nj_is(nj_get(report, "schema"), "jovovich.review-report/2")) || !nj_is(nj_get(report, "scope"), "all_changed_paths")) goto done;
     base = nj_string(nj_get(report, "base_commit")); head = nj_string(nj_get(report, "head_commit"));
     if (!sha(base) || !sha(head) || strlen(base) != strlen(head) || same_repository(&repository, nj_get(report, "repository"))) goto done;
+    int per_file=nj_is(nj_get(report,"rule_scope"),"per_file");
+    const char *image_facts[FILES];
+    int images=array(nj_get(report,"visual_facts"),image_facts,FILES);
+    if (images<0 || (!per_file && images)) goto done;
+    if (per_file) shared_rule=0;
     const char *rows[FILES]; count = array(nj_get(report, "reviews"), rows, FILES);
     if (count < 1) goto done;
     for (int i = 0; i < count; i++) {
         if (parse_file(views + i, rows[i], base, head, &repository)) goto done;
+        if (per_file) {
+            const char *entry=rows[i];
+            if (views[i].visual) {
+                if (visuals>=images || !equal(nj_get(image_facts[visuals],"file"),views[i].file)) goto done;
+                entry=image_facts[visuals];
+            }
+            views[i].rule_fact=nj_get(entry,"fact");
+            if (!equal(nj_get(nj_get(views[i].rule_fact,"origin"),"rule_excerpt"),views[i].rule) ||
+                same_repository(&repository,nj_get(views[i].rule_fact,"repository"))) goto done;
+        }
         concerns += views[i].flagged; visuals += views[i].visual; visual_concerns += views[i].visual && views[i].flagged;
         if (strcmp(views[0].rule, views[i].rule)) shared_rule = 0;
         for (int j = 0; j < i; j++) if (!strcmp(views[i].file, views[j].file)) goto done;
     }
+    if (per_file && visuals!=images) goto done;
     const char *summary = nj_get(report, "summary");
     if (number(summary, "reviewed_files", count) || number(summary, "concern_files", concerns) ||
         number(summary, "clean_files", count - concerns) || decision(nj_get(summary, "verdict")) != (concerns > 0) ||

@@ -22,11 +22,11 @@ def exercise(w):
     (app / 'build/jovovich-report').symlink_to(ROOT / 'build/report-signature-fixture')
     stub = app / 'build/jovovich'
     stub.write_text(f'''#!/usr/bin/env python3
-import pathlib,subprocess,sys,tempfile
+import os,pathlib,subprocess,sys,tempfile
 with open({str(calls)!r},'a') as f: f.write('call\\n')
 with tempfile.NamedTemporaryFile() as f:
     f.write(sys.stdin.buffer.read()); f.flush()
-    sys.stdout.buffer.write(subprocess.check_output([{str(ROOT/'build/batch-fixture')!r},'emit',f.name,'clean']))
+    sys.stdout.buffer.write(subprocess.check_output([{str(ROOT/'build/batch-fixture')!r},'emit',f.name,os.getenv('VOTE','clean')]))
 '''); stub.chmod(0o755)
     driver = w / 'driver $(touch PWNED).py'
     driver.write_text('''#!/usr/bin/env python3
@@ -193,8 +193,44 @@ os.execv({str(ROOT/'build/jovovich-pack')!r},['jovovich-pack',*sys.argv[1:]])
         assert request('recall-'+key)==[key,'--require-rule',source,str(line),str(line)]
     change(exact,files[2])
     stable=snaps();n=count()
-    for flag in (True,False): scoped('mixed-'+str(flag),flag,False)
+    mixed=json.loads(run(args('mixed','west'),env={'VOTE':'mixed'}))
+    assert count()==n+1
+    assert mixed['summary']==dict(verdict='CONCERN',reviewed_files=2,concern_files=1,clean_files=1)
+    assert [r['fact']['key'] for r in mixed['reviews']]==['source','exact']
+    assert [r['choice']['verdict'] for r in mixed['reviews']]==['CLEAN','CONCERN']
+    assert mixed['review_observation']['rule_scope']=='per_file'
+    assert 'fact' not in mixed['review_observation']
+    html=run([ROOT/'build/jovovich-review','--show',w/'mixed','--html'])
+    assert b'src/RULES.md' in html and b'exact' in html and b'source' in html
+    stable=snaps();n=count()
+    # The first write is valid, the second conflicts with a remembered origin.
+    configure([rule('src/','fresh',1),rule(exact,'exact',1)])
+    scoped('atomic',True,False)
     assert snaps()==stable and count()==n
+    configure([rule('src/','fresh',1),rule(exact,'fresh-exact',2)])
+    scoped('missing-many',ok=False)
+    assert snaps()==stable and count()==n
+    new=json.loads(scoped('remember-many',True))
+    assert new['summary']['verdict']=='CLEAN'
+    profile.unlink()
+    run([ROOT/'build/jovovich-review','--resume',w/'missing-many',w/'retry-many'])
+    assert (w/'retry-many/batch.jsonl').read_bytes()==(w/'remember-many/batch.jsonl').read_bytes()
+    configure([rule('src/','fresh',1),rules[0]])
+    compared=json.loads(scoped('changed-one'))['review_comparison']['files']
+    assert [f['reasons'] for f in compared]==[[],['rule_changed']]
+    stable=snaps()
+    rows=[json.loads(s) for s in (w/'mixed/batch.jsonl').read_text().splitlines()]
+    for i in range(3):
+        broken=copy.deepcopy(rows)
+        if i==0: broken[1]['fact']['key']='another'
+        if i==1: broken[1]['fact']['repository']='fixture/east'
+        if i==2: broken.reverse()
+        bad=w/'tampered.jsonl'
+        bad.write_text(''.join(json.dumps(r,separators=(',',':'))+'\n' for r in broken))
+        answers=w/'tampered-answers.jsonl'
+        answers.write_bytes(run([ROOT/'build/batch-fixture','emit',bad,'mixed']))
+        run([ROOT/'build/jovovich-report',bad,answers,'--json'],ok=False)
+    assert snaps()==stable
     configure([rules[0],dict(rules[0],scope='src/')])
     scoped('shared')
     assert len((w/'shared/batch.jsonl').read_text().splitlines())==2
@@ -204,7 +240,9 @@ os.execv({str(ROOT/'build/jovovich-pack')!r},['jovovich-pack',*sys.argv[1:]])
     git('checkout','-q','--detach',base)
     git('mv',exact,'src2/moved.c')
     publish_head()
-    scoped('rename',True,False)
+    scoped('rename')
+    assert len((w/'rename/batch.jsonl').read_text().splitlines())==2
+    stable=snaps();n=count()
     configure([dict(rule('src/','new',1),path='src/NEW.md')])
     change('src/NEW.md')
     scoped('head-only',True,False)
@@ -230,7 +268,7 @@ os.execv({str(ROOT/'build/jovovich-pack')!r},['jovovich-pack',*sys.argv[1:]])
     run([ROOT/'build/jovovich-review','--resume',w/'waiting',w/'continued'])
     assert request('continued')==request('waiting')
     assert (w/'continued/batch.jsonl').read_bytes()==(w/'seed-late/batch.jsonl').read_bytes()
-    print('PASS: scoped rule selection, shared and conflicting batches, source checks and pinned resume')
+    print('PASS: scoped rule selection, shared and per-file rules, atomic writes, per-file history, source checks and pinned resume')
     print('PASS: repository profiles, explicit-command parity, compiled probes, captured config, restart, repository isolation, saved views, relative/symlink paths and invalid configuration (synthetic model scores)')
 
 

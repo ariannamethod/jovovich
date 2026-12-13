@@ -156,7 +156,7 @@ done:
 
 typedef struct { const char *file, *driver, *mode; int used; } probe;
 
-/* A mixed manifest includes image siblings. Probe the selected text change as
+/* Multi-rule and visual batches carry sibling-specific facts. Probe a text change as
  * a standalone Git input, then attach only its trace to the original batch row.
  * Packing and reporting retain the complete mixed-manifest validation. */
 static char *probe_input(const char *row, int mixed) {
@@ -214,7 +214,7 @@ static int measure(const char *dir, const char *repo, probe probes[], int count)
             snprintf(stem, sizeof(stem), "probe-%02d.jsonl", i + 1);
             char *result = path(dir, stem);
             const char *args[] = {"./build/jovovich-replay", "probe", repo, probes[i].driver, probes[i].mode, NULL};
-            int mixed = nj_is(nj_get(nj_get(row, "batch"), "schema"), "jovovich.git-batch/2");
+            int mixed = !nj_is(nj_get(nj_get(row, "batch"), "schema"), "jovovich.git-batch/1");
             char *input = probe_input(row, mixed);
             if (probes[i].used++ || !single || !result || !input) bad = 1;
             if (!bad && jov_run_has(&run, input_name)) {
@@ -277,7 +277,7 @@ static int integer(const char *s, long long *n) {
     return errno || end == s || *end;
 }
 
-static int review(int argc, char **argv, const char *profile, char **original, int resumed) {
+static int review(int argc, char **argv, jov_review_profile *profile, char **original, int resumed) {
     if (argc == 3 && !strcmp(argv[1], "--show")) return show(argv[2]);
     if (argc == 4 && !strcmp(argv[1], "--show") && !strcmp(argv[3], "--html")) {
         char *report = path(argv[2], "report.json"), *metadata = path(argv[2], "pr.json");
@@ -289,10 +289,14 @@ static int review(int argc, char **argv, const char *profile, char **original, i
     int count = 0;
     const char *visual_memory = NULL, *visual_requests = NULL;
     char **source = NULL;
+    const char *scopes = NULL;
     int remember = 0;
     for (int i = 9; i < argc;) {
         if (!strcmp(argv[i], "--with-visual") && !visual_memory && i + 2 < argc) {
             visual_memory = argv[i+1]; visual_requests = argv[i+2]; i += 3; continue;
+        }
+        if (!strcmp(argv[i], "--scoped-rules") && !scopes && i + 1 < argc) {
+            scopes = argv[i+1]; i += 2; continue;
         }
         if (i + 3 >= argc) goto usage;
         if (!source && (!strcmp(argv[i], "--remember") || !strcmp(argv[i], "--require-rule"))) {
@@ -328,8 +332,9 @@ static int review(int argc, char **argv, const char *profile, char **original, i
     }
     if (profile && !resumed) {
         if (jov_profile_select_rule(profile, repo, base, head, argv + 5, source)) goto done;
+        scopes = profile->scopes;
         char *copy = path(dir, "profile.json"), *invocation = path(dir, "profile-request.json");
-        int invalid = !copy || !invocation || save(copy, profile);
+        int invalid = !copy || !invocation || save(copy, profile->json);
         FILE *record = invalid ? NULL : create(invocation);
         if (!record) invalid = 1;
         else {
@@ -360,12 +365,13 @@ static int review(int argc, char **argv, const char *profile, char **original, i
     }
     struct sigaction action = {0}; action.sa_handler = cancel; sigemptyset(&action.sa_mask);
     if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) || sigaction(SIGHUP, &action, NULL)) goto done;
-    const char *pack[19] = {"./build/jovovich-pack", remember ? "--remember" : "--recall", memory, scope, argv[5]};
+    const char *pack[21] = {"./build/jovovich-pack", remember ? "--remember" : "--recall", memory, scope, argv[5]};
     int np = 5;
     if (source && !remember) {
         pack[np++] = "--require-rule";
         for (int i = 0; i < 3; i++) pack[np++] = source[i];
     }
+    if (scopes) { pack[np++] = "--scoped-rules"; pack[np++] = scopes; }
     if (visual_memory) {
         pack[np++] = "--with-visual"; pack[np++] = visual_memory;
         pack[np++] = scope; pack[np++] = pr.number; pack[np++] = requests;
@@ -388,7 +394,7 @@ done:
 usage:
     fputs("Usage: jovovich-review CHECKOUT OWNER/REPO PR.json MEMORY RULE_KEY MODEL TOKENIZER NEW_RUN_DIR\n"
           "       [--remember RULES_PATH FIRST LAST | --require-rule RULES_PATH FIRST LAST]\n"
-          "       [--probe FILE DRIVER MODE]...\n"
+          "       [--scoped-rules JSON_ARRAY] [--probe FILE DRIVER MODE]...\n"
           "       [--with-visual VISUAL_MEMORY COMPARISONS.jsonl]\n"
           "       jovovich-review --profile PROFILE.json PR.json NEW_RUN_DIR\n"
           "       [--remember] [--probe FILE]... [--with-visual COMPARISONS.jsonl]\n"
@@ -413,7 +419,7 @@ int main(int argc, char **argv) {
             fputs("Invalid repository profile or profile options.\n", stderr);
             return 2;
         }
-        int rc = review(profile.argc, profile.argv, profile.json, argv, 0);
+        int rc = review(profile.argc, profile.argv, &profile, argv, 0);
         jov_profile_free(&profile);
         jov_run_close(&run);
         return rc;
