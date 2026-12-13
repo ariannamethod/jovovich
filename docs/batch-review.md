@@ -215,6 +215,31 @@ unselected drivers are not executed. Selected paths must appear in this PR.
 `"visual_memory": "../visual-memory"` to the profile and pass
 `--with-visual comparisons.jsonl` for that run.
 
+### Which rule applies here?
+
+Add an optional `scoped_rules` array to the profile. For example,
+
+```json
+"scoped_rules": [
+  {"scope": "src/", "key": "source", "path": "src/RULES.md", "first": 1, "last": 3},
+  {"scope": "src/output.c", "key": "output", "path": "SPEC.md", "first": 7, "last": 9}
+]
+```
+
+An exact Git path wins, then the longest matching directory ending in `/`,
+then the original `rule`. Paths are literal and relative to the Git root.
+`src/` includes `src/lib/a.c` and leaves `src2/a.c` alone. Up to 64 unique
+scopes can share keys if each key always names the same path and lines.
+
+One batch carries one rule receipt. If the Git diff selects different keys,
+the review stops before writing memory or running the model. All changed paths
+count, including both sides of a rename. With scoped rules, `--remember` reads
+the selected lines from the base commit. Recall checks the AML source path and
+line range even when the text is identical. The expanded command records this
+as `--require-rule PATH FIRST LAST` so a resumed run keeps the original choice.
+
+### Captured profile and paths
+
 Relative filesystem paths in the profile are based on the real profile file's
 directory (also when opened through a symlink). Rule and probe file paths are
 Git paths, preserved literally. PR metadata, output directories and comparison

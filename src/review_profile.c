@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "review_profile.h"
 #include "report_json.h"
+#include "git_snapshot.h"
 #include <limits.h>
 
 #define PROFILE_LIMIT 65536u
@@ -61,6 +62,97 @@ static int numeric_arg(jov_review_profile *p, long long n) {
     return push(p, text);
 }
 
+typedef struct {
+    char *scope, *key, *path;
+    long long first, last;
+} profile_rule;
+
+static int read_rule(profile_rule *rules, int i, const char *obj) {
+    const char *allowed[] = {"scope", "key", "path", "first", "last", NULL};
+    profile_rule *r = rules + i;
+    if (keys(obj, allowed + !i)) return 1;
+    if (i) r->scope = string(obj, "scope");
+    r->key = string(obj, "key");
+    r->path = string(obj, "path");
+    if ((i && !jov_git_path_valid(r->scope, 1)) || !jov_fact_name_valid(r->key) ||
+        !jov_git_path_valid(r->path, 0) || number(obj, "first", 1, INT_MAX, &r->first) ||
+        number(obj, "last", r->first, INT_MAX, &r->last)) return 1;
+    for (int j = 0; j < i; j++) {
+        const profile_rule *other = rules + j;
+        if (j && !strcmp(r->scope, other->scope)) return 1;
+        if (!strcmp(r->key, other->key) && (strcmp(r->path, other->path) ||
+            r->first != other->first || r->last != other->last)) return 1;
+    }
+    return 0;
+}
+
+static profile_rule *match_rule(profile_rule *rules, int count, const char *path) {
+    profile_rule *best = rules; /* The unscoped rule is the fallback. */
+    size_t longest = 0;
+    for (int i = 1; i < count; i++) {
+        const char *scope = rules[i].scope;
+        size_t n = strlen(scope);
+        if (!strcmp(scope, path)) return rules + i;
+        if (scope[n - 1] == '/' && n > longest && !strncmp(scope, path, n)) {
+            best = rules + i;
+            longest = n;
+        }
+    }
+    return best;
+}
+
+int jov_profile_select_rule(const char *json, const char *repo, const char *base,
+                            const char *head, char **key, char **source) {
+    const char *obj = nj_ws(json), *list = nj_get(obj, "scoped_rules");
+    if (!list) return 0;
+    profile_rule rules[1 + JOV_BATCH_MAX_FILES] = {0}, *selected = NULL;
+    char *snapshot = NULL, *paths = NULL;
+    size_t bytes = 0;
+    int count = 1, bad = 0, rc = 1;
+    if (*list != '[' || !source || read_rule(rules, 0, nj_get(obj, "rule"))) goto invalid;
+    for (const char *v = nj_first(list, &bad); v && !bad; v = nj_next(v, ']', &bad)) {
+        if (count > JOV_BATCH_MAX_FILES || read_rule(rules, count, v)) goto invalid;
+        count++;
+    }
+    if (bad) goto invalid;
+    if (jov_git_snapshot(repo, base, &snapshot) ||
+        !(paths = jov_git_changed_paths(snapshot, base, head, &bytes))) {
+        fputs("Cannot select a rule from the Git diff.\n", stderr);
+        goto done;
+    }
+    for (size_t at = 0; at < bytes; at += strlen(paths + at) + 1) {
+        profile_rule *r = match_rule(rules, count, paths + at);
+        if (selected && strcmp(selected->key, r->key)) {
+            fprintf(stderr, "One batch requires one rule. Changed paths select '%s' and '%s'.\n",
+                    selected->key, r->key);
+            goto done;
+        }
+        selected = r;
+    }
+    /* Save the resolved command before packing. Resume uses these same four
+     * arguments even when the original profile has since changed. */
+    if (selected && selected != rules) {
+        char first[32], last[32];
+        snprintf(first, sizeof(first), "%lld", selected->first);
+        snprintf(last, sizeof(last), "%lld", selected->last);
+        free(*key); *key = selected->key; selected->key = NULL;
+        free(source[0]); source[0] = selected->path; selected->path = NULL;
+        free(source[1]); source[1] = strdup(first);
+        free(source[2]); source[2] = strdup(last);
+        if (!source[1] || !source[2]) goto done;
+    }
+    rc = 0;
+    goto done;
+invalid:
+    fputs("Invalid scoped rule or conflicting definition.\n", stderr);
+done:
+    for (int i = 0; i <= JOV_BATCH_MAX_FILES; i++) {
+        free(rules[i].scope); free(rules[i].key); free(rules[i].path);
+    }
+    free(paths);
+    return jov_remove_git_snapshot(snapshot) || rc;
+}
+
 int jov_profile_expand(jov_review_profile *p, int argc, char **argv) {
     *p = (jov_review_profile){0};
     if (argc < 5) return 1;
@@ -76,7 +168,7 @@ int jov_profile_expand(jov_review_profile *p, int argc, char **argv) {
     if (invalid) goto done;
     p->json[n] = 0;
     const char *end = report_json_end(p->json, 0), *obj = nj_ws(p->json);
-    const char *root_keys[] = {"schema", "repository", "checkout", "memory", "model", "tokenizer", "rule", "probes", "visual_memory", NULL};
+    const char *root_keys[] = {"schema", "repository", "checkout", "memory", "model", "tokenizer", "rule", "scoped_rules", "probes", "visual_memory", NULL};
     const char *rule_keys[] = {"key", "path", "first", "last", NULL};
     const char *probe_keys[] = {"file", "driver", "mode", NULL};
     if (!end || *nj_ws(end) || keys(obj, root_keys) ||
@@ -134,6 +226,9 @@ int jov_profile_expand(jov_review_profile *p, int argc, char **argv) {
         } else parse_bad = 1;
     }
     for (int i = 0; i < count; i++) free(names[i]);
+    if (!parse_bad && !remembered && nj_get(obj, "scoped_rules"))
+        parse_bad = push(p, "--require-rule") || field(p, rule, "path", NULL) ||
+                    numeric_arg(p, first) || numeric_arg(p, last);
     bad = parse_bad;
 done:
     free(file);

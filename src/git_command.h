@@ -30,6 +30,30 @@ static inline char *jov_git_command(const char *repo, const char *attr_commit,
     return data;
 }
 
+/* Profile selection and packing must see the same NUL-delimited path set.
+ * The caller supplies the bare snapshot and the two full commit IDs. */
+static inline char *jov_git_changed_paths(const char *repo, const char *base,
+                                          const char *head, size_t *length) {
+    const char *args[] = {"diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                          "--ignore-submodules=none", "--name-only", "-z", base, head, "--", NULL};
+    int code;
+    char *list = jov_git_command(repo, base, args, 262144, length, &code);
+    if (!list || code || !*length || list[*length - 1]) { free(list); return NULL; }
+    return list;
+}
+
+/* A scope may end in one slash to match all descendants of a directory. */
+static inline int jov_git_path_valid(const char *s, int scope) {
+    if (!s || !*s) return 0;
+    for (;;) {
+        size_t n = strcspn(s, "/");
+        if (!n || (n == 1 && *s == '.') || (n == 2 && !memcmp(s, "..", 2))) return 0;
+        if (!s[n]) return 1;
+        s += n + 1;
+        if (!*s) return scope;
+    }
+}
+
 /* Query a literal root-relative leaf. 0 absent, 1 regular, 2 symlink or
  * gitlink, 3 tree, -1 when Git cannot answer. */
 static inline int jov_git_path_kind(const char *repo,const char *commit,const char *path) {

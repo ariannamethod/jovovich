@@ -151,6 +151,86 @@ os.execv({str(ROOT/'build/jovovich-pack')!r},['jovovich-pack',*sys.argv[1:]])
         assert snaps()==stable and count()==n
     foreign=args('foreign');foreign[3]=metadata['west'];run(foreign,ok=False)
     assert snaps()==stable and count()==n and not list(w.rglob('PWNED'))
+
+    # Use real source locations with identical wording. The quote alone
+    # cannot tell us which rule won, or whether recall picked the right one.
+    repo=w/'west';profile,data=profiles['west']
+    (repo/'src/sub').mkdir(parents=True)
+    (repo/'src2').mkdir()
+    (repo/'src/RULES.md').write_text((repo/'RULES.md').read_text()*2)
+    (repo/'COPY.md').write_bytes((repo/'src/RULES.md').read_bytes())
+    exact='src/sub/'+file
+    files=[exact,'src/sub/b.c','src/a.c','src2/a.c']
+    for path in files: (repo/path).write_text('int value = 1;\n')
+    def commit():
+        git('add','.');git('commit','-qm','fixture')
+        return git('rev-parse','HEAD')
+    base=commit()
+    def publish_head():
+        meta=metadata['west']
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()),baseRefOid=base,headRefOid=commit())))
+    def change(*paths):
+        git('checkout','-q','--detach',base)
+        for path in paths: (repo/path).write_text('int value = 2;\n')
+        publish_head()
+    def rule(scope,key,line):
+        return dict(scope=scope,key=key,path='src/RULES.md',first=line,last=line)
+    rules=[rule(exact,'exact',2),rule('src/sub/','nested',1),rule('src/','source',2)]
+    def configure(entries):
+        profile.write_text(json.dumps(dict(data,scoped_rules=entries)))
+    def scoped(name,remember=False,ok=True):
+        return run(args(name,'west',['--remember'] if remember else []),ok=ok)
+    def request(name):
+        cmd=json.loads((w/name/'request.json').read_text())
+        return [cmd[5],*cmd[9:]]
+
+    configure(rules)
+    for path,key,line in zip(files,['exact','nested','source','output'],[2,1,2,1]):
+        change(path)
+        source='RULES.md' if key=='output' else 'src/RULES.md'
+        if key!='output': scoped('seed-'+key,True)
+        scoped('recall-'+key)
+        assert request('recall-'+key)==[key,'--require-rule',source,str(line),str(line)]
+    change(exact,files[2])
+    stable=snaps();n=count()
+    for flag in (True,False): scoped('mixed-'+str(flag),flag,False)
+    assert snaps()==stable and count()==n
+    configure([rules[0],dict(rules[0],scope='src/')])
+    scoped('shared')
+    assert len((w/'shared/batch.jsonl').read_text().splitlines())==2
+
+    stable=snaps();n=count()
+    configure(rules)
+    git('checkout','-q','--detach',base)
+    git('mv',exact,'src2/moved.c')
+    publish_head()
+    scoped('rename',True,False)
+    configure([dict(rule('src/','new',1),path='src/NEW.md')])
+    change('src/NEW.md')
+    scoped('head-only',True,False)
+    assert snaps()==stable and count()==n
+
+    change(exact)
+    stable=snaps();n=count()
+    for i,entry in enumerate([dict(rules[0],path='COPY.md'),dict(rules[0],first=1,last=1),
+                              dict(rules[0],first=1),dict(rules[0],last=3)]):
+        configure([entry]);scoped('wrong-source-'+str(i),ok=False)
+    for i,entries in enumerate([{},rules*2,[*rules,rule('other/','exact',1)],
+            [rule('unused/','invalid key',1)], [dict(rules[0],path='x/../y')],
+            [dict(rules[0],first=3)], [rule('src/','output',1)],
+            [rule(str(j),'a',1) for j in range(65)], [dict(rules[0],typo=True)],
+            *[[rule(s,'a',1)] for s in ('','/','./src/','src//','src/../',False)]]):
+        configure(entries);scoped('bad-scope-'+str(i),True,False)
+    assert snaps()==stable and count()==n
+    configure([rule(exact,'late',2)])
+    scoped('waiting',ok=False)
+    assert request('waiting')==['late','--require-rule','src/RULES.md','2','2']
+    scoped('seed-late',True)
+    profile.unlink()
+    run([ROOT/'build/jovovich-review','--resume',w/'waiting',w/'continued'])
+    assert request('continued')==request('waiting')
+    assert (w/'continued/batch.jsonl').read_bytes()==(w/'seed-late/batch.jsonl').read_bytes()
+    print('PASS: scoped rule selection, shared and conflicting batches, source checks and pinned resume')
     print('PASS: repository profiles, explicit-command parity, compiled probes, captured config, restart, repository isolation, saved views, relative/symlink paths and invalid configuration (synthetic model scores)')
 
 

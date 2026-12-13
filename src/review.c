@@ -16,7 +16,7 @@ static int git_oid(const char *s) {
     return strspn(s,"0123456789abcdef")==strlen(s);
 }
 
-static int fact_name(const char *s) {
+int jov_fact_name_valid(const char *s) {
     return present(s) && strlen(s) <= 128 &&
         strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./_-") == strlen(s);
 }
@@ -28,7 +28,7 @@ static int digits(const char *s, int n) {
 }
 
 int jov_fact_valid(const jov_fact *f) {
-    if (!f || !fact_name(f->repository) || !fact_name(f->key) ||
+    if (!f || !jov_fact_name_valid(f->repository) || !jov_fact_name_valid(f->key) ||
         f->sequence < 1 || f->sequence > 256 || f->supersedes < 0 || f->supersedes >= f->sequence ||
         !git_oid(f->base) || !git_oid(f->head) || strlen(f->base) != strlen(f->head) ||
         !present(f->path) || !present(f->quote) || strlen(f->quote) > 16384 ||
