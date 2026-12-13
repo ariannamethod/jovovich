@@ -112,6 +112,45 @@ int jov_source_json(FILE *f,const jov_source *s) {
     return ferror(f)?JOV_IO_ERROR:JOV_OK;
 }
 
+int jov_pair_valid(const jov_rule_pair *pair) {
+    if (!pair) return 0;
+    for (int i=0; i<2; i++) {
+        const jov_citation *c=&pair->items[i];
+        const jov_source *s=&c->source;
+        const jov_fact *f=c->fact;
+        if (jov_source_validate(s) || !present(c->quote)) return 0;
+        if (f && (!jov_fact_valid(f) || strcmp(f->quote,c->quote) ||
+                  strcmp(f->path,s->rules_path) || f->first!=s->first_line || f->last!=s->last_line)) return 0;
+    }
+    const jov_source *a=&pair->items[0].source, *b=&pair->items[1].source;
+    const jov_fact *x=pair->items[0].fact, *y=pair->items[1].fact;
+    if ((!x)!=(!y) || (x && (strcmp(x->repository,y->repository) || !strcmp(x->key,y->key)))) return 0;
+    return !strcmp(a->base,b->base) && !strcmp(a->head,b->head) &&
+           !strcmp(a->diff_sha256,b->diff_sha256) &&
+           (strcmp(a->rules_path,b->rules_path) ||
+            (!strcmp(a->rules_blob,b->rules_blob) &&
+             (a->first_line!=b->first_line || a->last_line!=b->last_line)));
+}
+
+int jov_pair_json(FILE *out, const jov_rule_pair *pair) {
+    if (!out || !jov_pair_valid(pair)) return JOV_INVALID;
+    const jov_source *s=&pair->items[0].source;
+    fputs("{\"kind\":\"git-pair\",\"schema\":\"jovovich.rule-pair/1\",",out);
+    json_field(out,"base_commit",s->base); fputc(',',out);
+    json_field(out,"head_commit",s->head);
+    for (int i=0; i<2; i++) {
+        const jov_citation *c=&pair->items[i];
+        fputs(i ? ",\"second\":{" : ",\"first\":{",out);
+        json_field(out,"rule_excerpt",c->quote);
+        fputs(",\"source\":",out);
+        jov_source_json(out,&c->source);
+        if (c->fact) { fputs(",\"fact\":",out); jov_fact_json(out,c->fact); }
+        fputc('}',out);
+    }
+    fputc('}',out);
+    return ferror(out) ? JOV_IO_ERROR : JOV_OK;
+}
+
 int jov_review_validate(const jov_review *r) {
     if (!r || !present(r->id) || !present(r->model) || !present(r->revision) ||
         !present(r->question) || !present(r->file) || !present(r->context) ||
@@ -122,6 +161,13 @@ int jov_review_validate(const jov_review *r) {
     if (!strstr(r->context, r->file) || !strstr(r->context, r->rule_excerpt) ||
         !strstr(r->context, r->change_excerpt)) return JOV_INVALID;
     if(r->source && jov_source_validate(r->source))return JOV_INVALID;
+    if (r->pair) {
+        if (r->source || r->fact || !jov_pair_valid(r->pair)) return JOV_INVALID;
+        const char *a=r->pair->items[0].quote, *b=r->pair->items[1].quote;
+        size_t n=strlen(a);
+        if (strncmp(r->rule_excerpt,a,n) || r->rule_excerpt[n]!='\n' ||
+            strcmp(r->rule_excerpt+n+1,b)) return JOV_INVALID;
+    }
     if (r->fact && (!jov_fact_valid(r->fact) || !r->source ||
         strcmp(r->fact->quote, r->rule_excerpt) || strcmp(r->fact->path, r->source->rules_path) ||
         r->fact->first != r->source->first_line || r->fact->last != r->source->last_line))
@@ -174,6 +220,7 @@ int jov_review_json(FILE *out, const jov_review *r) {
     fprintf(out, ",\"probabilities\":{\"CONCERN\":%.17g,\"CLEAN\":%.17g}}",
             r->concern, r->clean);
     if(r->source){fputs(",\"source\":",out);jov_source_json(out,r->source);}
+    if(r->pair){fputs(",\"source\":",out);jov_pair_json(out,r->pair);}
     if (r->fact) {
         fputs(",\"fact\":", out);
         jov_fact_json(out, r->fact);
@@ -281,6 +328,21 @@ int jov_review_markdown_evidence(FILE *out, const jov_review *r, const char *cod
     fprintf(out, "**JOVOVICH · %s**%s\n\n**Reviewed file:** ", jov_review_verdict(r),
             r->fact || (observation && *observation) ? " (model vote)" : "");
     jov_markdown_text(out, r->file, 0);
+    if (r->pair) {
+        const jov_source *p=&r->pair->items[0].source;
+        fprintf(out,"\n\n**Git scope:** `%s` → `%s`",p->base,p->head);
+        for (int i=0; i<2; i++) {
+            const jov_citation *c=&r->pair->items[i];
+            fprintf(out,"\n\n**Rule %d:** ",i+1);
+            jov_markdown_text(out,c->source.rules_path,0);
+            fprintf(out," (lines %d–%d)",c->source.first_line,c->source.last_line);
+            if (c->fact) {
+                fputs(" · ",out);
+                jov_markdown_text(out,c->fact->key,0);
+                fprintf(out," (receipt %d)",c->fact->sequence);
+            }
+        }
+    }
     if(r->source) {
         const jov_source *s=r->source;
         fprintf(out,"\n\n**Git scope:** `%s` → `%s`\n\n**Rules source:** ",s->base,s->head);

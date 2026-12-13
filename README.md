@@ -137,6 +137,14 @@ The actual browser view of the native [npm/node-semver #867](https://github.com/
 run recorded in [PR #87](https://github.com/ariannamethod/jovovich/pull/87).
 One local HTML file. The diff, previous review and original JSON unfold when asked.
 
+## Two rules for one file
+
+The README says when the reviewer will answer. The benchmark manual says
+how many answers the driver owes us. JOVOVICH can hear both witnesses and
+return one verdict on the same patch, with both Git sources in her answer.
+[Try the repair and reversal from #96](docs/rule-pair.md) with
+`make check-pair96` and the original GGUFs in `~/Downloads`.
+
 ## Image decisions
 
 The original OneJev checkpoint includes its Qwen3.5 vision encoder. From the

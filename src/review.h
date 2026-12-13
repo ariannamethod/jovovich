@@ -43,6 +43,17 @@ void jov_fact_origin_json(FILE *out, const jov_fact *fact);
 void jov_fact_json(FILE *out, const jov_fact *fact);
 int jov_fact_same(const jov_fact *left, const jov_fact *right);
 
+/* A joint question preserves both original Git selections, in prompt order. */
+typedef struct {
+    jov_source source;
+    const char *quote;
+    const jov_fact *fact;
+} jov_citation;
+
+typedef struct { jov_citation items[2]; } jov_rule_pair;
+int jov_pair_valid(const jov_rule_pair *pair);
+int jov_pair_json(FILE *out, const jov_rule_pair *pair);
+
 /* Strings are UTF-8 and owned by the caller. Evidence is copied from context. */
 typedef struct {
     const char *id;
@@ -58,6 +69,7 @@ typedef struct {
     const jov_execution *execution; /* optional for historical recorded demos */
     const jov_source *source; /* optional commit-resolved Git evidence */
     const jov_fact *fact; /* optional receipt for the selected rule */
+    const jov_rule_pair *pair; /* optional two-source Git review */
 } jov_review;
 
 enum { JOV_OK = 0, JOV_INVALID = 1, JOV_IO_ERROR = 2 };

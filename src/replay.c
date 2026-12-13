@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _XOPEN_SOURCE 700
 #include "git_context.h"
+#include "rule_pair.h"
 #include "batch.h"
 #include "facts.h"
 #include "pr_history.h"
@@ -756,7 +757,84 @@ static int parse_mode(const char *s, int *mode) {
     return 0;
 }
 
+/* Inputs may have independently attached probes. Preserve an observation once,
+ * only if both sources witnessed precisely the same contract and execution. */
+static int pair_trace(FILE *out, char **rows, const packed_row *p, const char *id, const char *rule) {
+    const char *a=nj_get(rows[0],"trace_evidence"), *b=nj_get(rows[1],"trace_evidence");
+    if (!a && !b) return 0;
+    if (!a || !b || nj_get(a,"replayed_from") || nj_get(b,"replayed_from")) return 1;
+    for (int i=0;i<2;i++) {
+        jov_trace_receipt t={0};
+        if (witness(rows[i],p+i,&t) || !t.runs) return 1;
+    }
+    char hash[65];
+    if (hash_bytes(rule,strlen(rule),hash)) return 1;
+    fputs(",\"trace_evidence\":{\"schema\":\"jovovich.paired-traces/1\",",out);
+    json_field(out,"review_id",id); fputc(',',out); json_field(out,"rule_sha256",hash);
+    fputc(',',out); json_field(out,"change_sha256",p->diff_sha);
+    fputc(',',out); json_field(out,"base_commit",p->base);
+    fputc(',',out); json_field(out,"head_commit",p->head);
+    const char *keys[]={"harness_sha256","metric","runs","target"};
+    for (int i=0;i<4;i++) {
+        const char *x=nj_get(a,keys[i]), *y=nj_get(b,keys[i]);
+        if (i==3 && !x && !y) continue;
+        if (!x || !y) return 1;
+        size_t n=(size_t)(report_json_end(x,0)-x);
+        if (n!=(size_t)(report_json_end(y,0)-y) || memcmp(x,y,n)) return 1;
+        fprintf(out,",\"%s\":",keys[i]);
+        if (fwrite(x,1,n,out)!=n) return 1;
+    }
+    return fputc('}',out)==EOF;
+}
+
+static int pair_rules(const char *repo, const char *memory) {
+    char *rows[2]={0}, *rule=NULL, *line=NULL;
+    packed_row p[2]={0};
+    jov_rule_pair pair={0};
+    size_t total=0, length=0;
+    int bad=0, failed=1;
+    am_init(); am_persistent_mode(1);
+    for (int i=0;i<2;i++) {
+        char *row=rows[i]=report_json_row(stdin,&total,&bad,ROW_LIMIT,2*ROW_LIMIT);
+        if (!row || parse(row,p+i) || nj_get(row,"batch") || nj_get(row,"visual_request") ||
+            nj_get(row,"html_state") || verify_git(repo,p+i,1,0,NULL) ||
+            !!memory!=!!p[i].fact || (memory && verify_receipt(memory,p[i].fact))) goto done;
+        pair.items[i]=(jov_citation){batch_item(p+i).source,p[i].rule,p[i].fact};
+    }
+    if (fgetc(stdin)!=EOF || ferror(stdin) || !jov_pair_valid(&pair) ||
+        strcmp(p[0].file,p[1].file) || strcmp(p[0].change,p[1].change)) goto done;
+    size_t n=strlen(p[0].rule), m=strlen(p[1].rule);
+    rule=malloc(n+m+2);
+    if (!rule) goto done;
+    memcpy(rule,p[0].rule,n);
+    rule[n]='\n';
+    memcpy(rule+n+1,p[1].rule,m+1);
+    const char *ctx=jov_git_context(p->file,rule,p->change);
+    char id[70];
+    if (!ctx || pair_id(&pair,ctx,id)) goto done;
+    FILE *out=open_memstream(&line,&length);
+    if (!out) goto done;
+    fputc('{',out); json_field(out,"id",id); fputc(',',out); json_field(out,"file",p->file);
+    fputc(',',out); json_field(out,"context",ctx); fputc(',',out); json_field(out,"rule_excerpt",rule);
+    fputc(',',out); json_field(out,"change_excerpt",p->change);
+    fputs(",\"source\":",out);
+    bad=jov_pair_json(out,&pair) || pair_trace(out,rows,p,id,rule) || fputs("}\n",out)==EOF || ferror(out);
+    if (fclose(out) || bad || length>ROW_LIMIT) goto done;
+    failed=fwrite(line,1,length,stdout)!=length || fflush(stdout);
+done:
+    if (failed) fputs("Expected two matching single-file Git reviews with distinct rules and consistent evidence.\n",stderr);
+    for (int i=0;i<2;i++) { free(rows[i]); release(p+i); }
+    free(line); free(rule); am_persistent_mode(0);
+    return failed;
+}
+
 int main(int argc, char **argv) {
+    if (argc>=2 && !strcmp(argv[1],"pair")) {
+        if (argc==3 || (argc==5 && !strcmp(argv[3],"--memory")))
+            return pair_rules(argv[2],argc==5?argv[4]:NULL);
+        fputs("Usage: jovovich-replay pair REPO [--memory DIR] < two-reviews.jsonl\n",stderr);
+        return 2;
+    }
     if(argc>=2 && !strcmp(argv[1],"visual"))return jov_visual_history(argc,argv);
     if(argc>=2 && !strcmp(argv[1],"compare-visual"))return jov_visual_compare_preview(argc,argv);
     if ((argc==5 || (argc==8 && !strcmp(argv[5],"--compare"))) && !strcmp(argv[1],"reviews"))
