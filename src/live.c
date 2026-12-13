@@ -5,6 +5,7 @@
 #include "boundary.h"
 #include "run_selection.h"
 #include "git_context.h"
+#include "rule_pair.h"
 #include "html_state.h"
 #include "harness/arch.h"
 #include "examples/bpe.h"
@@ -217,7 +218,15 @@ int main(int argc,char **argv) {
         jov_fact *fact = NULL;
         char *origin[6]={0};jov_source source={0};
         const char *raw_source=nj_get(line,"source");
-        if(raw_source) {
+        decoded_pair joint={0};
+        if (nj_is(nj_get(raw_source,"kind"),"git-pair")) {
+            if (canonical || features || with_visual || nj_get(line,"batch") ||
+                nj_get(line,"fact") || pair_decode(raw_source,&joint)) goto row_done;
+            r.pair=&joint.pair;
+        } else if (id && !strncmp(id,"pair-",5) && strlen(id)==69 &&
+                   strspn(id+5,"0123456789abcdef")==64) {
+            goto row_done;
+        } else if(raw_source) {
             const char *keys[]={"base_commit","head_commit","rules_path","rules_blob","rules_sha256","diff_sha256"};
             for(int i=0;i<6;i++)origin[i]=nj_string(nj_get(raw_source,keys[i]));
             long long first=0,last=0;
@@ -231,6 +240,9 @@ int main(int argc,char **argv) {
         if (jov_fact_decode(nj_get(line, "fact"), &fact)) goto row_done;
         r.fact = fact;
         if(jov_review_validate(&r) || hash_bytes(line,(size_t)bytes,ih))goto row_done;
+        if (r.pair && !pair_matches(&r)) {
+            fputs("Git rule pair mismatch\n",stderr); goto row_done;
+        }
         if(r.source) {
             char rule_hash[65],diff_hash[65];
             if(!jov_git_context_matches(file,rule,change,context,id) ||
@@ -306,6 +318,7 @@ int main(int argc,char **argv) {
 row_done:
         if(status)fprintf(stderr,"%s failed at input row %d (%s)\n",preflight?"Preflight":"Review",seen+1,file?file:"unknown file");
         jov_html_free(&html);
+        pair_release(&joint);
         jov_fact_free(fact);
         free(model_context);free(id);free(file);free(context);free(rule);free(change);
         for(int i=0;i<6;i++)free(origin[i]);

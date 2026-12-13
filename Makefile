@@ -24,7 +24,7 @@ native-deps:
 	$(MAKE) -C $(NOTORCH_ROOT) lib lib_harness BLAS_FLAGS="$(BLAS_FLAGS)" BLAS_LIBS="$(BLAS_LIBS)"
 	$(MAKE) -C $(AML_ROOT) libaml.a
 
-build/jovovich: src/html_state.h src/visual_compare.c src/visual_compare.h src/visual_memory.c src/visual_memory.h src/visual.c src/visual.h src/git_context.h src/prompt_text.h src/model_bytes.h src/model_manifest.h src/facts.c src/facts.h src/trace_gate.c src/trace_gate.h src/run_selection.c src/run_selection.h src/boundary.c src/boundary.h src/live.c src/readout.c src/readout.h src/report_json.h src/review.c src/review.h src/json.h src/hash.h native-deps | build
+build/jovovich: src/rule_pair.h src/html_state.h src/visual_compare.c src/visual_compare.h src/visual_memory.c src/visual_memory.h src/visual.c src/visual.h src/git_context.h src/prompt_text.h src/model_bytes.h src/model_manifest.h src/facts.c src/facts.h src/trace_gate.c src/trace_gate.h src/run_selection.c src/run_selection.h src/boundary.c src/boundary.h src/live.c src/readout.c src/readout.h src/report_json.h src/review.c src/review.h src/json.h src/hash.h native-deps | build
 	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core src/live.c src/visual.c src/visual_compare.c src/visual_memory.c src/run_selection.c src/trace_gate.c src/boundary.c src/review.c src/readout.c src/facts.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/libnotorch_harness.a $(NOTORCH_ROOT)/libnotorch.a -lm -pthread $(BLAS_LIBS) -o $@
 
 build/voice-pilot: tools/voice_pilot.c src/model_bytes.h src/hash.h src/report_json.h src/json.h native-deps | build
@@ -51,7 +51,7 @@ build/bench-review: tools/bench_review.c src/hash.h src/json.h src/report_json.h
 build/jovovich-pack: src/review_profile.c src/review_profile.h src/html_state.h src/visual_batch.c src/visual_batch.h src/visual_compare.c src/visual_compare.h src/visual_memory.c src/visual_memory.h src/report_json.h src/git_snapshot.h src/git_command.h src/git_context.h src/process.h src/facts.c src/facts.h src/pack.c src/batch.c src/batch.h src/review.c src/review.h src/trace_gate.h src/json.h src/hash.h native-deps | build
 	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core src/pack.c src/review_profile.c src/visual_batch.c src/visual_compare.c src/visual_memory.c src/batch.c src/review.c src/facts.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/sha256.c -lm -pthread -o $@
 
-build/jovovich-replay: src/visual_compare.c src/visual_compare.h src/visual_memory.c src/visual_memory.h src/snapshot_history.h src/snapshot_recall.h src/snapshot_compare.h src/snapshot_routes.h src/pr_history.c src/pr_history.h src/review_history.h src/hunk_trial.h src/git_snapshot.h src/git_command.h src/git_context.h src/replay.c src/batch.c src/process.h src/facts.c src/facts.h src/trace_gate.c src/trace_gate.h src/review.c src/review.h src/json.h src/report_json.h src/hash.h src/batch.h build/jovovich-pack | build
+build/jovovich-replay: src/rule_pair.h src/visual_compare.c src/visual_compare.h src/visual_memory.c src/visual_memory.h src/snapshot_history.h src/snapshot_recall.h src/snapshot_compare.h src/snapshot_routes.h src/pr_history.c src/pr_history.h src/review_history.h src/hunk_trial.h src/git_snapshot.h src/git_command.h src/git_context.h src/replay.c src/batch.c src/process.h src/facts.c src/facts.h src/trace_gate.c src/trace_gate.h src/review.c src/review.h src/json.h src/report_json.h src/hash.h src/batch.h build/jovovich-pack | build
 	$(CC) $(CFLAGS) -Isrc -I$(NOTORCH_ROOT) -I$(AML_ROOT)/core src/replay.c src/pr_history.c src/visual_compare.c src/visual_memory.c src/batch.c src/facts.c src/trace_gate.c src/review.c $(AML_ROOT)/libaml.a $(NOTORCH_ROOT)/sha256.c -lm -pthread -o $@
 
 build/jovovich-view: tools/view_review.c src/report_html.c src/report_html.h src/report_style.h src/report_json.h $(NOTORCH_ROOT)/tools/narrow_json.h | build
@@ -140,12 +140,14 @@ check: build/preflight-fixture build/jovovich-view build/jovovich-review build/c
 	python3 tests/check_review_command.py
 	python3 tests/check_mixed_command.py
 	python3 tests/check_profiles.py
+	python3 tests/check_rule_pair.py
 	python3 tests/check_resume.py
 	python3 tests/check_mixed_command.py --profile
 	python3 tests/check_report_html.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_review_command.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_mixed_command.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_profiles.py
+	GIT_DEFAULT_HASH=sha256 python3 tests/check_rule_pair.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_resume.py
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_mixed_command.py --profile
 	GIT_DEFAULT_HASH=sha256 python3 tests/check_text_history.py
@@ -197,3 +199,12 @@ check-visual-memory: build/jovovich build/jovovich-replay build/visual-memory-fi
 check-visual-compare: build/jovovich build/jovovich-replay build/visual-memory-fixture
 	@test -n "$(MODEL)" -a -n "$(VISION)" || { echo 'Set MODEL and VISION to the pinned original OneJev text and vision GGUFs.' >&2; exit 1; }
 	python3 tests/check_visual_compare.py --model "$(MODEL)" --tokenizer "$(dir $(MODEL))tokenizer.gguf" --vision "$(VISION)"
+
+# Opt-in archive trial. Both Git commits must be available locally.
+.PHONY: check-pair96
+ifeq ($(shell uname -s),Darwin)
+check-pair96: BLAS_FLAGS = -DUSE_BLAS -DACCELERATE -DACCELERATE_NEW_LAPACK
+check-pair96: BLAS_LIBS = -framework Accelerate
+endif
+check-pair96: build/jovovich build/jovovich-replay
+	python3 tests/check_rule_pair_96.py
