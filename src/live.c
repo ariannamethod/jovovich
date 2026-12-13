@@ -136,22 +136,20 @@ int main(int argc,char **argv) {
     char *manifest=nj_load(manifest_path,NULL);if(!manifest)return 1;
     char *model_id=nj_string(nj_get(manifest,"model_id")),*revision=nj_string(nj_get(manifest,"revision"));
     char *want_weights=nj_string(nj_get(manifest,"weights_sha256")),*want_tokenizer=nj_string(nj_get(manifest,"tokenizer_sha256"));
-    char wh[65],th[65];int rc=1,seen=0;gguf_file *g=NULL;void *m=NULL;bpe_tokenizer *tok=NULL;
+    char wh[65]={0},th[65];int rc=1,seen=0;gguf_file *g=NULL;void *m=NULL;bpe_tokenizer *tok=NULL;
     float *logits=NULL;char *line=NULL;nt_dims dims={0};
     FILE *snapshot=NULL,*input=stdin;
     nt_qwen35_vision *vision=NULL;char vh[65];
-    if(!model_id || !revision || !want_weights || !want_tokenizer || jov_model_verified_pair(argv[1],argv[2],
-       want_weights,want_tokenizer,wh,th,&g,&tok)) {
-        fprintf(stderr,"Cannot snapshot, verify or load model/tokenizer for %s (check inputs and TMPDIR)\n",manifest_path);goto done;
+    if(!model_id || !revision || !want_weights || !want_tokenizer ||
+       jov_model_verified_file(argv[2],want_tokenizer,th,NULL,&tok) ||
+       bpe_token_id(tok,"A")!=32 || bpe_token_id(tok,"B")!=33) {
+        fprintf(stderr,"Cannot snapshot, verify or load tokenizer for %s (check inputs and TMPDIR)\n",manifest_path);goto done;
     }
     if(vision_path && !(vision=jov_visual_load(vision_path,manifest,vh))) {fprintf(stderr,"Cannot verify or load vision encoder\n");goto done;}
     jov_readout head;char adapter_hash[65];
-    if(adapter && jov_readout_load(&head,adapter,wh,th,adapter_hash)) {
+    if(adapter && jov_readout_load(&head,adapter,want_weights,th,adapter_hash)) {
         fprintf(stderr,"Invalid readout or mismatched base model\n");goto done;
     }
-    m=nt_arch_qwen35.load(g,&dims);
-    if(!m || !tok || bpe_token_id(tok,"A")!=32 || bpe_token_id(tok,"B")!=33)goto done;
-    logits=malloc((size_t)dims.vocab*sizeof(float));if(!logits)goto done;
     /* stdin may be a pipe. Keep the exact accepted bytes in an anonymous file
      * and inspect every row before the first forward call or memory write. */
     snapshot=tmpfile();
@@ -301,6 +299,12 @@ row_done:
     if(ferror(input) || !seen)goto done;
     if(preflight) {
         if(fflush(snapshot) || fseek(snapshot,0,SEEK_SET))goto done;
+        /* Only a complete, rewindable batch needs the text checkpoint. */
+        if(jov_model_verified_file(argv[1],want_weights,wh,&g,NULL) ||
+           !(m=nt_arch_qwen35.load(g,&dims))) {
+            fprintf(stderr,"Cannot snapshot, verify or load model for %s (check inputs and TMPDIR)\n",manifest_path);goto done;
+        }
+        logits=malloc((size_t)dims.vocab*sizeof(float));if(!logits)goto done;
         input=snapshot;
     }
     }

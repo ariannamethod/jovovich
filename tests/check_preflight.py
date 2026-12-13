@@ -27,20 +27,35 @@ def tokenizer(path):
 def main():
     with tempfile.TemporaryDirectory() as d:
         tok = Path(d) / 'tokens.gguf'; tokenizer(tok)
+        # The production loader verifies both snapshots against this isolated
+        # manifest. The spy architecture only needs an empty GGUF header.
+        weights = Path(d) / 'weights.gguf'
+        weights.write_bytes(b'GGUF' + struct.pack('<IQQ', 3, 0, 0) + bytes(12))
+        (Path(d)/'aml').symlink_to(ROOT/'aml', target_is_directory=True)
+        (Path(d)/'models').mkdir()
+        manifest = json.loads((ROOT/'models/onejev-0.8b.json').read_text())
+        manifest['weights_sha256'] = hashlib.sha256(weights.read_bytes()).hexdigest()
+        manifest['tokenizer_sha256'] = hashlib.sha256(tok.read_bytes()).hexdigest()
+        (Path(d)/'models/onejev-0.8b.json').write_text(json.dumps(manifest))
         overhead = int(subprocess.check_output([EXE, '--overhead', tok], cwd=ROOT))
         def row(n):
             return dict(id='input', file='x', context='x' * n,
                         rule_excerpt='x', change_excerpt='x')
-        def check(rows, ok, marker=None, args=('--json',), raw=None):
+        def check(rows, ok, marker=None, args=('--json',), raw=None, bad_weights=False):
             data = raw if raw is not None else b''.join((json.dumps(x)+'\n').encode() for x in rows)
-            p = subprocess.run([EXE, 'unused.gguf', tok, *args], input=data, cwd=ROOT, capture_output=True)
+            p = subprocess.run([EXE, weights, tok, *args], input=data, cwd=d, capture_output=True)
             assert (p.returncode == 0) == ok, p.stderr
+            assert p.stderr.count(b'SPY_WEIGHTS') == int(ok or bad_weights), p.stderr
+            assert p.stderr.count(b'SPY_LOAD') == int(ok), p.stderr
             if ok:
                 assert b'SPY_FORWARD' in p.stderr
                 answers = [json.loads(s) for s in p.stdout.splitlines()]
                 assert len(answers) == len(rows)
                 for line, answer in zip(data.splitlines(keepends=True), answers):
-                    assert answer.get('execution', answer)['input_sha256'] == hashlib.sha256(line).hexdigest()
+                    receipt = answer.get('execution', answer)
+                    assert receipt['input_sha256'] == hashlib.sha256(line).hexdigest()
+                    for key in ('weights_sha256', 'tokenizer_sha256'):
+                        assert receipt[key] == manifest[key]
             else:
                 assert not p.stdout and b'SPY_FORWARD' not in p.stderr and b'SPY_CACHE' not in p.stderr, p.stderr
                 if marker: assert marker.encode() in p.stderr, p.stderr
@@ -60,7 +75,17 @@ def main():
         assert b'row 2' in p.stderr
         a = check([row(20)], True)
         b = check([row(20), row(20)], True)
-        assert b.stderr == a.stderr * 2
+        def calls(run):
+            return [line for line in run.stderr.splitlines() if line.startswith((b'SPY_CACHE', b'SPY_FORWARD'))]
+        assert calls(b) == calls(a) * 2
+        original = weights.read_bytes()
+        weights.write_bytes(original + b'x')
+        check([row(10), row(8193-overhead)], False, 'Prompt has 8193 tokens')
+        check([row(10)], False, 'load model', bad_weights=True)
+        weights.write_bytes(original)
+        tok.write_bytes(tok.read_bytes() + b'x')
+        check([row(10)], False, 'load tokenizer')
+        tokenizer(tok)
         # A small diff can reference a large complete HTML view. Count the
         # actual HTML prompt, including both option orders, not the diff.
         repo = Path(d) / 'repo'; repo.mkdir()
@@ -108,7 +133,7 @@ def main():
               False, 'input row 2', args=('--recall-visual', memory))
         check([recall], True, args=('--recall-visual', memory))
         assert (memory/'visual.checkpoint').read_bytes() == before
-        print('Preflight: exact token boundary, every row position, byte-preserving pipe capture, malformed input, selection, paired HTML and visual recall passed')
+        print('Preflight: deferred weights, snapshot hashes, exact token boundary, every row position, byte-preserving pipe capture, malformed input, selection, paired HTML and visual recall passed')
 
 
 if __name__ == '__main__':
