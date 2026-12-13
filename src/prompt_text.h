@@ -1,8 +1,19 @@
 #ifndef JOV_PROMPT_TEXT_H
 #define JOV_PROMPT_TEXT_H
 #include "examples/bpe.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Only a measured length violation is recoverable while scanning a batch. */
+enum { JOV_PROMPT_TOO_LONG = -2, JOV_PROMPT_LIMIT = 8192 };
+
+static inline int jov_prompt_length_status(int n) {
+    if (n < 1) return 1;
+    if (n <= JOV_PROMPT_LIMIT) return 0;
+    fprintf(stderr, "Prompt has %d tokens; native input limit is %d\n", n, JOV_PROMPT_LIMIT);
+    return JOV_PROMPT_TOO_LONG;
+}
 
 static inline int jov_ascii_graph(unsigned char c) { return c >= 33 && c <= 126; }
 

@@ -97,8 +97,10 @@ set -e
 Before inference, the native CLI checks every row with the actual AML prompt
 and tokenizer against the 8192-token input limit, including both HTML option
 orders and expanded image tokens. It waits for EOF, keeps the input bytes in
-an anonymous temporary file, then reviews that captured batch. An oversized
-prompt reports its row and token count before any model forward or answer.
+an anonymous temporary file, then reviews that captured batch. If any prompts
+exceed the limit, it lists every over-limit row and token count in a valid
+batch and stops before opening the text weights. Malformed input stops the scan.
+For a PR run, see `answers.jsonl.stderr` in the run directory.
 The input batch needs temporary disk space alongside the model snapshot.
 For `--vision`, the image encoder loads before this check to size the image tokens.
 
