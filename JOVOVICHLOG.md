@@ -2,6 +2,23 @@
 
 A fresh engineering log. Newest entries first. Earlier work remains in Git history.
 
+## 2026-12-18 — The weights stay in the file
+
+`deps/notorch` moves from `eebeb8c` to `622a29d`. NoTorch's Qwen3.5 loader
+used to copy every matrix of the pinned BF16 GGUF to F32, about 3.0 GB of heap
+for OneJev-0.8B. It now reads them from the file mapping and widens one tile
+at a time; every layer matrix fits one tile, so the layers make the same BLAS
+calls as before. On an 8 GB machine the copy pushed the reviewer into swap.
+NoTorch's log for 2026-12-14 holds the speed and memory measurements on three
+hosts.
+
+The `draw.c` reference review gives P(CONCERN) 0.31046178936958313 with the
+copy and with the mapping on A18 Pro and M4 Pro (Accelerate); on an i5-8500T
+(OpenBLAS) both give 0.31046199798583984. The #96 trial gives the same eight
+probabilities to six decimals and the same 7/8 decisions. `make -j2 all check`
+passes on the A18 Pro in 563 s; the three compiler warnings in its log come
+from NoTorch's own sources.
+
 ## 2026-12-13 — Build and check on Apple Silicon
 
 The tree after #100 did not build on macOS 26.4 (A18 Pro, Apple clang 21).
