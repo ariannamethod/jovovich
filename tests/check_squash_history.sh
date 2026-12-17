@@ -87,7 +87,7 @@ jq --arg sha "$normal" '.mergeCommit.oid=$sha' "$work/merged" > "$work/invalid"
 reject land "$work/routes" "$work/invalid" "$normal"
 jq '.paths=["expected"]' "$work/routes" > "$work/other-routes"
 reject land "$work/other-routes" "$work/merged" "$landed"
-FAIL_PATH=reverted reject land "$work/routes" "$work/merged" "$landed"
+(FAIL_PATH=reverted reject land "$work/routes" "$work/merged" "$landed")
 cmp "$memory"/pr-*-7.checkpoint "$work/pre"
 
 # A source observation concurrent with native rendering invalidates the plan.
@@ -96,7 +96,7 @@ BARRIER="$work/gate" land "$work/routes" "$work/merged" "$landed" > "$work/race"
 worker=$!
 i=0
 while [ ! -f "$work/gate.ready" ]; do i=$((i+1)); [ "$i" -lt 250 ]; sleep .05; done
-GENERATED=elsewhere report side --json > /dev/null
+(GENERATED=elsewhere report side --json > /dev/null)
 touch "$work/gate.continue"
 if wait "$worker"; then exit 1; fi
 test ! -s "$work/race"

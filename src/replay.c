@@ -190,30 +190,44 @@ static int verify_receipt(const char *dir, const jov_fact *f) {
     return bad;
 }
 
-/* A private copy, closed for writing before execution. Every call opens the
- * same descriptor via /dev/fd, including shebang scripts. No call resolves
- * the mutable operator path a second time. */
-static int snapshot_driver(const char *path, char fdpath[64], char sha[65]) {
+#ifndef __linux__
+/* Remove the private copy and its directory. */
+static void driver_unlink(char *path) {
+    char *slash=strrchr(path,'/');
+    unlink(path);
+    if (slash) { *slash=0; rmdir(path); *slash='/'; }
+}
+#endif
+
+/* A private copy, closed for writing before execution. On Linux every call
+ * opens the same sealed descriptor via /dev/fd, including shebang scripts.
+ * macOS refuses execve on /dev/fd (the child exits 127), so there the copy is
+ * a file in a fresh 0700 directory, executed by that path.
+ * ponytail: the same user could still rewrite that file; Linux keeps the seal.
+ * No call resolves the mutable operator path a second time. */
+static int snapshot_driver(const char *path, char fdpath[PATH_MAX], char sha[65]) {
     int src=open(path,O_RDONLY|O_NONBLOCK|O_NOCTTY), wr=-1, rd=-1, failed=1;
     struct stat st;
+#ifndef __linux__
+    int made=0;
+#endif
 
     if (src<0 || fstat(src,&st) || !S_ISREG(st.st_mode) || st.st_size<=0 ||
         (uintmax_t)st.st_size>SIZE_MAX) goto done;
 #ifdef __linux__
     wr=memfd_create("jovovich-driver",MFD_ALLOW_SEALING);
     if (wr<0) goto done;
-    snprintf(fdpath,64,"/dev/fd/%d",wr);
+    snprintf(fdpath,PATH_MAX,"/dev/fd/%d",wr);
     rd=open(fdpath,O_RDONLY);
     if (rd<0) goto done;
 #else
     const char *dir=getenv("TMPDIR"); if (!dir || !*dir) dir="/tmp";
-    size_t n=strlen(dir)+sizeof("/jov-driver-XXXXXX");
-    char *tmp=malloc(n); if (!tmp) goto done;
-    snprintf(tmp,n,"%s/jov-driver-XXXXXX",dir);
-    wr=mkstemp(tmp);
-    if (wr>=0) { rd=open(tmp,O_RDONLY); if (unlink(tmp)) { free(tmp); goto done; } }
-    free(tmp);
-    if (rd<0) goto done;
+    if (snprintf(fdpath,PATH_MAX,"%s/jov-driver-XXXXXX",dir)>=PATH_MAX-(int)sizeof("/driver") ||
+        !mkdtemp(fdpath)) goto done;
+    made=1;
+    strcat(fdpath,"/driver");
+    wr=open(fdpath,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+    if (wr<0 || (rd=open(fdpath,O_RDONLY|O_NOFOLLOW))<0) goto done;
 #endif
     char block[65536]; size_t total=0;
     for (;;) {
@@ -237,11 +251,16 @@ static int snapshot_driver(const char *path, char fdpath[64], char sha[65]) {
     if (bytes==MAP_FAILED) goto done;
     failed=hash_bytes(bytes,total,sha);
     munmap(bytes,total);
-    snprintf(fdpath,64,"/dev/fd/%d",rd);
+#ifdef __linux__
+    snprintf(fdpath,PATH_MAX,"/dev/fd/%d",rd);
+#endif
 done:
     if (wr>=0 && close(wr)) failed=1;
     if (src>=0) close(src);
     if (failed && rd>=0) { close(rd); rd=-1; }
+#ifndef __linux__
+    if (failed && made) driver_unlink(fdpath);
+#endif
     return rd;
 }
 
@@ -875,7 +894,7 @@ int main(int argc, char **argv) {
     const char *dir = direct ? NULL : argv[2];
     char *repo = realpath(argv[direct?2:3],NULL);
     char *runner = realpath(argv[direct?3:4],NULL);
-    char sha[65], fdpath[64], *lines[JOV_BATCH_MAX_FILES]={0};
+    char sha[65], fdpath[PATH_MAX], *lines[JOV_BATCH_MAX_FILES]={0};
     packed_row inputs[JOV_BATCH_MAX_FILES]={0};
     size_t bytes=0; int bad_input=0, writer=-1, driverfd=-1;
     int count=0, at=0, failed=1;
@@ -936,6 +955,9 @@ done:
     if (out && fclose(out)) failed=1;
     for (int i=0;i<count;i++) { release(inputs+i); free(lines[i]); }
     if (driverfd>=0) close(driverfd);
+#ifndef __linux__
+    if (driverfd>=0) driver_unlink(fdpath);
+#endif
     free(repo); free(runner); am_persistent_mode(0);
     return failed?1:0;
 }

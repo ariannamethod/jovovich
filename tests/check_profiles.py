@@ -273,4 +273,5 @@ os.execv({str(ROOT/'build/jovovich-pack')!r},['jovovich-pack',*sys.argv[1:]])
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='jov-profiles-') as tmp: exercise(Path(tmp))
+    # macOS TMPDIR sits behind the /var -> /private/var symlink; profiles expand to real paths.
+    with tempfile.TemporaryDirectory(prefix='jov-profiles-') as tmp: exercise(Path(tmp).resolve())

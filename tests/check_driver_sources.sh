@@ -1,7 +1,8 @@
 #!/bin/sh
 # Exercise the shipped native and Node drivers through the public replay interface.
 set -eu
-work=$(mktemp -d "${TMPDIR:-/tmp}/jov-driver-source-XXXXXX")
+# pwd -P: macOS TMPDIR sits behind /var -> /private/var; replay hands drivers the real path.
+work=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/jov-driver-source-XXXXXX")" && pwd -P)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 repo="$work/repo with spaces"
 ledger="$work/memory"

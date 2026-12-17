@@ -4,6 +4,10 @@ NOTORCH_ROOT ?= deps/notorch
 AML_ROOT ?= deps/aml
 BLAS_FLAGS ?=
 BLAS_LIBS ?=
+ifeq ($(shell uname -s),Darwin)
+# The POSIX feature macros in src/ hide mkdtemp and O_NOFOLLOW on macOS.
+CFLAGS += -D_DARWIN_C_SOURCE
+endif
 
 .PHONY: all check clean native-deps
 all: build/jovovich-view build/jovovich-review build/check-receipts build/jovovich-replay build/review-demo build/jovovich build/jovovich-pack build/jovovich-report
