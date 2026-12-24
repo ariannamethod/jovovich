@@ -74,8 +74,9 @@ truncation. A file replaced by a directory (or the reverse) produces one patch p
 Binary patches, unchanged or missing paths, directory-only scopes, symlinked
 rules, unresolved revisions and invalid line ranges return errors before any
 JSON record is written. The complete record is buffered before publication.
-The native model input retains its current ASCII and 8,192-token limits. The
-packer preserves text exactly; it performs no Unicode transliteration.
+The native model input takes UTF-8 that passes the NFC quick check, up to 8,192
+tokens. The packer preserves text exactly and normalizes nothing, so text that
+fails the check is refused.
 
 ## Verification
 

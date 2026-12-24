@@ -17,13 +17,16 @@ static inline int jov_prompt_length_status(int n) {
 
 static inline int jov_ascii_graph(unsigned char c) { return c >= 33 && c <= 126; }
 
-/* A spaced em dash is one Qwen punctuation piece between two ASCII words
- * or symbols. The pinned tokenizer names it 1892. Require the exact decoded
- * bytes and leave both ASCII spans, including chat tokens, to native BPE. */
+/* The pinned qwen3 conversion encodes NFC text itself. The ASCII-only
+ * conversion of the recorded examples refuses it, so for that file only a
+ * spaced em dash between two ASCII words or symbols is spliced in as 1892,
+ * the Qwen punctuation piece. Require the exact decoded bytes and leave both
+ * ASCII spans, including chat tokens, to native BPE. */
 static inline int jov_prompt_ids(bpe_tokenizer *tok, const char *text, int *ids, int capacity) {
     const char *dash = "\xe2\x80\x94";
     const char *first = strstr(text, dash);
-    if (!first) return bpe_encode_special(tok, text, ids, capacity);
+    int native = bpe_encode_special(tok, text, ids, capacity);
+    if (native || !first) return native;
     char bytes[8];
     if (bpe_add_bos(tok) || bpe_decode_token(tok, 1892, bytes, sizeof(bytes)) != 4 ||
         memcmp(bytes, " \xe2\x80\x94", 4)) return 0;

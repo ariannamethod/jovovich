@@ -67,8 +67,11 @@ Build from the repository root with the pinned dependencies:
 ```sh
 make build/jovovich build/score-quality
 OPENBLAS_NUM_THREADS=4 NT_ATTN_THREADS=4 sh tests/run_quality.sh \
-  /path/to/model.gguf /path/to/tokenizer.gguf /path/to/results
+  /path/to/model.gguf /path/to/ascii-tokenizer.gguf /path/to/results
 ```
+
+The runner replays the recorded experiment under `--model onejev-ascii`, so it
+takes the ASCII-only `tokenizer.gguf` of the native release that made it.
 
 Use a new output path for each run. A successful run publishes both sets of answers and both scores together. A failed run leaves the output path available for a retry. Existing results, empty directories and symlinks are preserved.
 
