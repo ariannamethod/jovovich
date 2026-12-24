@@ -137,7 +137,7 @@ int main(int argc,char **argv) {
        (recall_visual && compare_visual) ||
        ((recall_visual || compare_visual) && (vision_path || visual_memory || features || select || adapter || canonical)) ||
        (vision_path && (features || select || adapter || canonical)) || ((features || select) && (json || adapter || canonical)) || (features && select)) {
-        fprintf(stderr,"Usage: %s [--model onejev|onejev1.6] MODEL.gguf TOKENIZER.gguf [--vision VISION.gguf [--visual-memory DIR] | --recall-visual DIR | --compare-visual DIR | --json --with-visual DIR | --select-run | --features | [--json] [--readout ADAPTER.json] [--canonical-boundaries]] < reviews.jsonl\n",argv[0]);return 2;
+        fprintf(stderr,"Usage: %s [--model onejev|onejev-ascii|onejev1.6] MODEL.gguf TOKENIZER.gguf [--vision VISION.gguf [--visual-memory DIR] | --recall-visual DIR | --compare-visual DIR | --json --with-visual DIR | --select-run | --features | [--json] [--readout ADAPTER.json] [--canonical-boundaries]] < reviews.jsonl\n",argv[0]);return 2;
     }
     char *manifest=nj_load(manifest_path,NULL);if(!manifest)return 1;
     char *model_id=nj_string(nj_get(manifest,"model_id")),*revision=nj_string(nj_get(manifest,"revision"));

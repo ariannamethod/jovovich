@@ -11,16 +11,16 @@ modes=$(./build/score-run-selection modes "$d")
 ./build/trace-corpus paired "$modes" > "$d/selected.jsonl"
 ./build/trace-corpus paired > "$d/mechanical.jsonl"
 for arm in selected mechanical; do
-    ./build/score-quality "$d/expected.jsonl" "$d/$arm.jsonl" "$d/$arm-answers.jsonl" aml/prepare.aml > "$d/$arm-score.json"
+    ./build/score-quality --model onejev-ascii "$d/expected.jsonl" "$d/$arm.jsonl" "$d/$arm-answers.jsonl" aml/prepare.aml > "$d/$arm-score.json"
 done
 ./build/score-run-selection score "$d" > "$d/results.json"
 cmp "$ref/results.json" "$d/results.json"
 sed '1s/"differing":1/"differing":0/' "$d/mechanical-answers.jsonl" > "$d/forged"
-if ./build/score-quality "$d/expected.jsonl" "$d/mechanical.jsonl" "$d/forged" aml/prepare.aml >/dev/null 2>&1; then exit 1; fi
+if ./build/score-quality --model onejev-ascii "$d/expected.jsonl" "$d/mechanical.jsonl" "$d/forged" aml/prepare.aml >/dev/null 2>&1; then exit 1; fi
 sed '1s/"prompt_sha256":"./"prompt_sha256":"x/' "$ref/choices-answers.jsonl" > "$d/choices-answers.jsonl"
 if ./build/score-run-selection modes "$d" >/dev/null 2>&1; then exit 1; fi
-./build/jovovich-report "$ref/git-input.jsonl" "$ref/git-answer.jsonl" > "$d/git.md"
+./build/jovovich-report --model onejev-ascii "$ref/git-input.jsonl" "$ref/git-answer.jsonl" > "$d/git.md"
 grep -Fq '**Execution supplied to the model**' "$d/git.md"
-./build/jovovich-report "$ref/git-input.jsonl" "$ref/git-answer.jsonl" --json > "$d/git.json"
+./build/jovovich-report --model onejev-ascii "$ref/git-input.jsonl" "$ref/git-answer.jsonl" --json > "$d/git.json"
 grep -Fq '"selected_mode":1' "$d/git.json"
 echo 'Verified 32 blind selections, 64 gated live decisions and their archived F32 prompt replays'

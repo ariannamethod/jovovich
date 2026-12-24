@@ -38,7 +38,7 @@ static double probability(const char *obj,const char *key) {
 }
 static void read_picks(const char *dir,pick picks[APIS][LAYOUTS]) {
     FILE *inputs=open_input(dir,"choices.jsonl"),*answers=open_input(dir,"choices-answers.jsonl");
-    char *manifest=nj_load("models/onejev-0.8b.json",NULL);
+    char *manifest=nj_load("models/onejev-0.8b-ascii.json",NULL);
     if(!manifest)fail("missing model manifest");
     char *weights=nj_string(nj_get(manifest,"weights_sha256")),*tokenizer=nj_string(nj_get(manifest,"tokenizer_sha256"));
     if(!weights || !tokenizer)fail("missing model bindings");

@@ -27,7 +27,7 @@ test "$held" = 12553ffe42826684d2f093985b4da9fe191297280ca25a27c0152ca92be86f24
 test "$(hash "$packets/train.jsonl")" = e1cd6c0fc5c70ee90e91b2cd0108c77a5e09e4412f41278a679ba6e762f2d459
 aml=$(hash aml/voice-prompt.aml)
 jq -es --arg held "$held" --arg aml "$aml" \
-  --slurpfile model models/onejev-0.8b.json --slurpfile rows "$tmp/held" --slurpfile heard "$tmp/heard" '
+  --slurpfile model models/onejev-0.8b-ascii.json --slurpfile rows "$tmp/held" --slurpfile heard "$tmp/heard" '
   length==1 and (.[0] |
     keys==["audition","heldout_sha256","prompt_policy_sha256","schema","tokenizer_sha256","weights_sha256"]
     and .schema=="jovovich.voice-baseline/1" and .heldout_sha256==$held and .prompt_policy_sha256==$aml

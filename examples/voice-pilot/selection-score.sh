@@ -18,6 +18,6 @@ cat < "$2" > "$tmp/run"
 sh tools/check_receipts.sh "$tmp/run"
 jq -n --slurpfile run "$tmp/run" --slurpfile test "$tmp/heldout" \
   --arg train_hash "$train_hash" --arg test_hash "$test_hash" \
-  --slurpfile manifest models/onejev-0.8b.json \
+  --slurpfile manifest models/onejev-0.8b-ascii.json \
   --arg policy_hash "$(hash aml/voice-select.aml)" \
   -f examples/voice-pilot/selection-score.jq

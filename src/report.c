@@ -186,7 +186,7 @@ int main(int argc,char **argv) {
     const char *manifest_path = jov_manifest_option(&argc, argv);
     report_options opts={0};
     if (!manifest_path || report_arguments(argc,argv,&opts)) {
-        fprintf(stderr,"Usage: %s [--model onejev|onejev1.6] BATCH ANSWERS [--json] [--signature MODEL.gguf TOKENIZER.gguf] [--with-visual MEMORY OWNER/REPO PR | --locate REPO DRIVER] [--memory DIR] [--snapshot REPO DRIVER FILE | --auto-snapshots REPO DRIVER ROUTES.json] [--record-pr OWNER/REPO PR.json] [--compare-previous]\n",argv[0]);
+        fprintf(stderr,"Usage: %s [--model onejev|onejev-ascii|onejev1.6] BATCH ANSWERS [--json] [--signature MODEL.gguf TOKENIZER.gguf] [--with-visual MEMORY OWNER/REPO PR | --locate REPO DRIVER] [--memory DIR] [--snapshot REPO DRIVER FILE | --auto-snapshots REPO DRIVER ROUTES.json] [--record-pr OWNER/REPO PR.json] [--compare-previous]\n",argv[0]);
         return 2;
     }
     jov_pr pr={0};
