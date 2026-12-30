@@ -8,7 +8,7 @@ JOVOVICH can read both passages before casting one vote on the driver.
 ## Try it on #96
 
 Use a full checkout with the pinned submodules. Put the original
-[`jovovich.gguf` and `tokenizer.gguf`](https://huggingface.co/ataeff/jovovich/tree/0eac460171f26a9582d2d25dc86a96350c2a4dca)
+[`jovovich.gguf` and `tokenizer.gguf`](https://huggingface.co/ataeff/jovovich/tree/61daa369f541d9f274e9631f93a1c9cf5d6a4453)
 in `~/Downloads` or set `JOVOVICH_WEIGHTS` to their directory. The opt-in
 test needs Git with `--attr-source`, a C compiler, Make and Python 3.
 On a clean Apple Silicon build this target selects Accelerate.

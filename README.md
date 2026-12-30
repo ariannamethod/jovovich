@@ -46,11 +46,12 @@ input batch. Only then does it open, copy and verify the text weights. Both
 copies must match the manifest before inference. Set `TMPDIR` to a trusted
 location with room for the largest file (about 2 GB for the original release).
 Temporary storage is released automatically when the loader or its process exits.
-[Native release](https://huggingface.co/ataeff/jovovich/tree/0eac460171f26a9582d2d25dc86a96350c2a4dca)
-That release's `tokenizer.gguf` is the ASCII-only conversion behind the recorded
-examples, `--model onejev-ascii`. The live manifest pins the `qwen3` conversion,
+[Native release](https://huggingface.co/ataeff/jovovich/tree/61daa369f541d9f274e9631f93a1c9cf5d6a4453)
+Its `tokenizer.gguf` is the `qwen3` conversion pinned by the live manifest,
 which reads UTF-8 that passes the NFC quick check; the converter below writes it
-from `tokenizer.json`.
+from `tokenizer.json`. The recorded examples, `--model onejev-ascii`, take the
+ASCII-only `tokenizer.gguf` of the
+[earlier release](https://huggingface.co/ataeff/jovovich/tree/0eac460171f26a9582d2d25dc86a96350c2a4dca).
 
 To build those files from the source checkpoint, download
 `config.json`, `model.safetensors` and `tokenizer.json` from the pinned
