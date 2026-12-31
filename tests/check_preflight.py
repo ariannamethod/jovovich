@@ -83,6 +83,21 @@ def main():
         check([], False, raw=(json.dumps(row(10))+'\n{broken}\n').encode())
         check([], False, raw=(json.dumps(row(10))+'\n').encode()+b'\0')
         check([], False, raw=b'')
+        # In a Git batch an oversized file is listed as not reviewed; the rest is reviewed.
+        def batched(r): return dict(r, batch={'schema': 'jovovich.git-batch/1'})
+        skip = ('--json', '--skip-oversized')
+        p = check([batched(row(10)), batched(row(8193-overhead, 'big.c'))], True, args=skip)
+        receipt = json.loads(p.stdout.splitlines()[1])
+        assert receipt['schema'] == 'jovovich.unreviewed/1' and receipt['reason'] == 'native_input_limit'
+        assert receipt['prompt_tokens'] == 8193 and receipt['limit'] == 8192 and receipt['scope']['file'] == 'big.c'
+        assert b'Not reviewed: input row 2 (big.c)' in p.stderr
+        one = check([batched(row(10))], True, args=skip)
+        assert p.stderr.count(b'SPY_FORWARD') == one.stderr.count(b'SPY_FORWARD')
+        check([batched(row(8193-overhead)), batched(row(8200-overhead))], False, 'all 2 rows over 8192', args=skip)
+        check([batched(row(10)), row(8193-overhead)], False, 'Preflight failed at input row 2', args=skip)
+        for extra in (('--features',), ('--select-run',), ()):
+            u = subprocess.run([EXE, weights, tok, *extra, '--skip-oversized'], input=b'', cwd=d, capture_output=True)
+            assert u.returncode == 2 and b'Usage' in u.stderr, u.stderr
         select = dict(id='select', metric='sequence', first_body='a();', second_body='b();', mode_a=0)
         large = dict(select, first_body='x'*9000)
         p = check([select, large, large], False, args=('--select-run',))
@@ -120,6 +135,7 @@ def main():
             'sha256':hashlib.sha256(content.encode()).hexdigest(), 'content':content})
         p = check([row(10), html, first], False, 'input row 2', args=('--json', '--with-visual', d))
         assert b'panel.html' in p.stderr and b'input row 3 (first.c)' in p.stderr
+        check([html], False, 'input row 1', args=('--json', '--with-visual', d, '--skip-oversized'))
         assert len(html['context']) < 2000
         (repo/'panel.html').write_text('<button>Save</button>\n')
         git('add', '.'); git('commit', '-qm', 'Short view')
