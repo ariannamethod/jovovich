@@ -105,6 +105,10 @@ orders and expanded image tokens. It waits for EOF, keeps the input bytes in
 an anonymous temporary file, then reviews that captured batch. If any prompts
 exceed the limit, it lists every over-limit row and token count in a valid
 batch and stops before opening the text weights. Malformed input stops the scan.
+With `--skip-oversized`, which `build/jovovich-review` passes, an over-limit
+plain text file of a Git batch gets a `jovovich.unreviewed/1` line instead: the
+report names it with its token count and judges the other files. HTML views,
+probed files and a batch where every file is over the limit still stop.
 For a PR run, see `answers.jsonl.stderr` in the run directory.
 The input batch needs temporary disk space alongside the model snapshot.
 For `--vision`, the image encoder loads before this check to size the image tokens.

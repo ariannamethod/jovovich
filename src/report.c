@@ -14,6 +14,7 @@
 #include "html_state.h"
 #include "caption.h"
 #include "signature.h"
+#include "prompt_text.h"
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -32,7 +33,7 @@ typedef struct {
     jov_visual_batch visual;
     jov_html_state html;
     char *signature,*signature_observed,*signature_required;
-    int signature_status;
+    int signature_status,unreviewed_tokens;
 } input;
 #include "report_findings.h"
 static int eq(const char*obj,const char*key,const char*want) {
@@ -139,6 +140,31 @@ done:
     free(model_id);free(revision);free(wh);free(th);return rc;
 }
 
+/* A batch row the native input could not take. The batch digest still binds it;
+ * the verdict leaves it out. ponytail: prompt_tokens is trusted like the model
+ * probabilities are; re-measure with the pinned tokenizer if answers become untrusted. */
+static int unreviewed(const char*j,input*p,const char*manifest) {
+    const char*e=nj_get(j,"execution"),*model=nj_get(j,"model");int limit,tokens;
+    char *model_id=nj_string(nj_get(manifest,"model_id")),*revision=nj_string(nj_get(manifest,"revision"));
+    char *wh=nj_string(nj_get(manifest,"weights_sha256")),*th=nj_string(nj_get(manifest,"tokenizer_sha256"));
+    int bad=!model_id || !revision || !wh || !th || !eq(j,"id",p->id) || !eq(nj_get(j,"scope"),"file",p->file) ||
+        !eq(j,"reason","native_input_limit") || number(j,"limit",&limit) || limit!=JOV_PROMPT_LIMIT ||
+        number(j,"prompt_tokens",&tokens) || tokens<=limit || !eq(model,"id",model_id) || !eq(model,"revision",revision) ||
+        !eq(e,"engine","NoTorch") || !eq(e,"input_sha256",p->row_hash) || !eq(e,"weights_sha256",wh) ||
+        !eq(e,"tokenizer_sha256",th) || p->html.content || p->visual.request || nj_get(p->row,"trace_evidence");
+    if(!bad)p->unreviewed_tokens=tokens;
+    free(model_id);free(revision);free(wh);free(th);return bad;
+}
+static void unreviewed_json(FILE *out,const input *list,int n) {
+    fputs(",\"unreviewed\":[",out);
+    for(int i=0;i<n;i++) {
+        if(i)fputc(',',out);
+        fputc('{',out);json_field(out,"file",list[i].file);fputc(',',out);json_field(out,"id",list[i].id);
+        fprintf(out,",\"prompt_tokens\":%d,\"limit\":%d}",list[i].unreviewed_tokens,JOV_PROMPT_LIMIT);
+    }
+    fputc(']',out);
+}
+
 /* The visual comparison already resolves this repository and commit pair.
  * Reopen the text blob too: a self-consistent JSON hash is not a Git binding. */
 static int verify_html(input *inputs,int count) {
@@ -165,7 +191,7 @@ static int verify_html(input *inputs,int count) {
 /* The same receipt is stored for JSON and Markdown publication. Inputs retain
  * exact Git evidence; answers retain the actual model and observation clocks. */
 static char *model_review(const input inputs[],char *const answers[],int count,int concern,
-                          int visual_count,int visual_concerns,const char *verdict) {
+                          int visual_count,int visual_concerns,const char *verdict,int unreviewed_count) {
     char *data=NULL;size_t size=0;FILE *out=open_memstream(&data,&size);if(!out)return NULL;
     fprintf(out,"{\"schema\":\"jovovich.%s-review/1\",\"summary\":{",visual_count?"mixed":"text");json_field(out,"verdict",verdict);
     fprintf(out,",\"reviewed_files\":%d,\"concern_files\":%d,\"clean_files\":%d},"
@@ -178,7 +204,9 @@ static char *model_review(const input inputs[],char *const answers[],int count,i
         fprintf(out,",\"input\":%s,\"answer\":%s}",inputs[i].row,answers[i]);
         long n=ftell(out);if(n<0 || n>AM_MAX_STRING_BYTES){bad=1;break;}
     }
-    fputs("]}",out);
+    fputc(']',out);
+    if(unreviewed_count)unreviewed_json(out,inputs+count,unreviewed_count);
+    fputc('}',out);
     if(fclose(out) || bad || size>AM_MAX_STRING_BYTES){free(data);return NULL;}
     return data;
 }
@@ -230,6 +258,8 @@ int main(int argc,char **argv) {
         if(inputs[i].visual.request) {
             if(jov_visual_batch_answer(&inputs[i].visual,results[i],manifest,flags+i))goto done;
             visual_concerns+=(int)flags[i];
+        } else if(nj_is(nj_get(results[i],"schema"),"jovovich.unreviewed/1")) {
+            if(unreviewed(results[i],inputs+i,manifest))goto done;
         } else {
             if(report_readout(results[i],text_count,readout) || answer(results[i],inputs+i,manifest,flags+i,text_count,&policy))goto done;
             text_count++;
@@ -240,6 +270,18 @@ int main(int argc,char **argv) {
         }
     }
     extra=report_json_row(answers,&total,&bad,ROW_LIMIT,JOV_BATCH_MAX_BYTES);if(extra || bad)goto done;
+    /* Reviewed rows first, unreviewed after, each in batch order. */
+    int unreviewed_count=0;
+    for(int i=0,k=0;i<count;i++) {
+        if(inputs[i].unreviewed_tokens){unreviewed_count++;continue;}
+        input moved=inputs[i];char *result=results[i];float flag=flags[i];
+        memmove(inputs+k+1,inputs+k,(size_t)(i-k)*sizeof(*inputs));
+        memmove(results+k+1,results+k,(size_t)(i-k)*sizeof(*results));
+        memmove(flags+k+1,flags+k,(size_t)(i-k)*sizeof(*flags));
+        inputs[k]=moved;results[k]=result;flags[k++]=flag;
+    }
+    count-=unreviewed_count;
+    if(!count)goto done;
     if(am_set_var_array("file_concerns",flags,count) || am_exec_file("aml/report.aml"))goto done;
     const char*verdict=am_get_var_text("report_verdict");float raw_concern=am_get_var_float("concern_files");
     if(!isfinite(raw_concern) || raw_concern<0 || raw_concern>count || raw_concern!=truncf(raw_concern))goto done;
@@ -289,8 +331,11 @@ int main(int argc,char **argv) {
     if(policy){fputc(',',out);json_field(out,"boundary_policy","signed-int-comparison/1");}
     if(*readout){fputc(',',out);json_field(out,"readout_sha256",readout);}
     fputs(",\"summary\":{",out);json_field(out,"verdict",verdict);
-    fprintf(out,",\"reviewed_files\":%d,\"concern_files\":%d,\"clean_files\":%d},\"reviews\":[",count,concern,count-concern);
+    fprintf(out,",\"reviewed_files\":%d,\"concern_files\":%d,\"clean_files\":%d",count,concern,count-concern);
+    if(unreviewed_count)fprintf(out,",\"unreviewed_files\":%d",unreviewed_count);
+    fputs("},\"reviews\":[",out);
     for(int i=0;i<count;i++){if(i)fputc(',',out);fputs(results[i],out);}fputc(']',out);
+    if(unreviewed_count)unreviewed_json(out,inputs+count,unreviewed_count);
     if(opts.signature_model) {
         fputs(",\"signature_generation\":",out);
         if(checked_runs)jov_signature_json(out,&signatures);else fputs("null",out);
@@ -324,6 +369,14 @@ int main(int argc,char **argv) {
     }else {
         fprintf(out,"**JOVOVICH · %s**%s\n\nReviewed files: %d · CONCERN: %d · CLEAN: %d\n\nBatch: `%s`\n",
                 verdict,(checked_runs || opts.count)?" (model vote)":"",count,concern,count-concern,digest);
+        if(unreviewed_count) {
+            fprintf(out,"\nNot reviewed: %d file%s over the %d-token native input:",unreviewed_count,unreviewed_count==1?"":"s",JOV_PROMPT_LIMIT);
+            for(int i=count;i<count+unreviewed_count;i++) {
+                fputs(i>count?", ":" ",out);jov_markdown_text(out,inputs[i].file,0);
+                fprintf(out," (%d tokens)",inputs[i].unreviewed_tokens);
+            }
+            fputc('\n',out);
+        }
         if(visual_count)fprintf(out,"\nVisual files: %d · CONCERN: %d · CLEAN: %d\n",visual_count,visual_concerns,visual_count-visual_concerns);
         if(!per_file && visual_count && !text_count && inputs[0].fact) {
             const jov_fact *f=inputs[0].fact;
@@ -374,7 +427,7 @@ int main(int argc,char **argv) {
     if (opts.archive && (!opts.coverage || ferror(opts.archive) ||
         jov_pr_record(opts.memory,&pr,inputs[0].fact,digest,inputs[0].origin[0],inputs[0].origin[1],opts.archive,opts.coverage))) goto done;
     if(!opts.count && opts.pr_metadata) {
-        char *saved=model_review(inputs,results,count,concern,visual_count,visual_concerns,verdict);
+        char *saved=model_review(inputs,results,count,concern,visual_count,visual_concerns,verdict,unreviewed_count);
         int failed=!saved || (opts.compare_previous ?
             jov_pr_record_review_report(opts.memory,&pr,per_file?NULL:inputs[0].fact,digest,
                                        inputs[0].origin[0],inputs[0].origin[1],saved,out,json) :

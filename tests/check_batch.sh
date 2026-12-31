@@ -64,6 +64,23 @@ reject build/batch-index.jsonl build/batch-clean.jsonl
 reject build/batch-input.jsonl build/answers-badhash.jsonl
 sed 's#OmniJev/OneJev-0.8B#Wrong/Model#g' build/batch-clean.jsonl > build/answers-model.jsonl
 reject build/batch-input.jsonl build/answers-model.jsonl
+# A file over the native input limit is listed as not reviewed; the rest decides the verdict.
+./build/batch-fixture emit build/batch-input.jsonl skip0 > build/answers-skip.jsonl
+./build/jovovich-report build/batch-input.jsonl build/answers-skip.jsonl --json > build/report-skip.json
+jq -e '.summary=={verdict:"CLEAN",reviewed_files:1,concern_files:0,clean_files:1,unreviewed_files:1}
+    and (.unreviewed|map(del(.id)))==[{file:"math.c",prompt_tokens:9000,limit:8192}]
+    and (.unreviewed[0].id|length)==64 and [.reviews[].scope.file]==["status.c"]' build/report-skip.json >/dev/null
+./build/jovovich-report build/batch-input.jsonl build/answers-skip.jsonl > build/report-skip.md
+grep -q 'Reviewed files: 1 ' build/report-skip.md
+grep -qF 'Not reviewed: 1 file over the 8192-token native input: math\.c (9000 tokens)' build/report-skip.md
+for edit in 's/"prompt_tokens":9000/"prompt_tokens":8192/' 's/"limit":8192/"limit":4096/' \
+    's/"file":"math.c"/"file":"status.c"/' 's/"input_sha256":"[0-9a-f]/"input_sha256":"g/' \
+    's/"reason":"native_input_limit"/"reason":"other"/'; do
+    sed "1$edit" build/answers-skip.jsonl > build/answers-skip-edited.jsonl
+    reject build/batch-input.jsonl build/answers-skip-edited.jsonl
+done
+./build/batch-fixture emit build/batch-input.jsonl skipall > build/answers-skipall.jsonl
+reject build/batch-input.jsonl build/answers-skipall.jsonl
 : > build/batch-empty.jsonl
 reject build/batch-empty.jsonl build/batch-empty.jsonl
 printf '{"unfinished":' > build/batch-malformed.jsonl
@@ -104,7 +121,7 @@ git -C "$work" add z.bin
 git -C "$work" commit -qm binary
 if ./build/jovovich-pack --all "$work" "$base" HEAD RULES.md > build/batch-binary.jsonl 2> build/batch-binary.log; then exit 1; fi
 test ! -s build/batch-binary.jsonl
-printf 'Batch checks: 3 aggregate cases, 16 report refusals, 64/65-file boundary and whole-batch binary refusal passed\n'
+printf 'Batch checks: 3 aggregate cases, 16 report refusals, a not-reviewed file with 6 refusals, 64/65-file boundary and whole-batch binary refusal passed\n'
 # Reports retain unknown fields verbatim. Validate their bytes as carefully as
 # known fields, including Unicode's scalar boundaries. POSIX printf %b emits
 # these fixtures independent of the shell's locale.
