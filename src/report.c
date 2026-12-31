@@ -321,7 +321,7 @@ int main(int argc,char **argv) {
             for (int i=0;i<count;i++) if (inputs[i].visual.request) {
                 if (emitted++) fputc(',',out);
                 fputc('{',out); json_field(out,"file",inputs[i].file);
-                fputs(",\"fact\":",out); jov_fact_json(out,facts[i]); fputc('}',out);
+                fputs(",\"fact\":",out); jov_fact_json(out,inputs[i].fact); fputc('}',out);
             }
             fputc(']',out);
         }
@@ -367,8 +367,10 @@ int main(int argc,char **argv) {
                         checked_runs,checked_runs-failed_runs,failed_runs);
     if(!opts.compare_previous)fputs("}\n",out);
     }else {
-        fprintf(out,"**JOVOVICH · %s**%s\n\nReviewed files: %d · CONCERN: %d · CLEAN: %d\n\nBatch: `%s`\n",
-                verdict,(checked_runs || opts.count)?" (model vote)":"",count,concern,count-concern,digest);
+        char partial[48]="";
+        if(unreviewed_count)snprintf(partial,sizeof(partial)," · %d not reviewed",unreviewed_count);
+        fprintf(out,"**JOVOVICH · %s**%s%s\n\nReviewed files: %d · CONCERN: %d · CLEAN: %d\n\nBatch: `%s`\n",
+                verdict,(checked_runs || opts.count)?" (model vote)":"",partial,count,concern,count-concern,digest);
         if(unreviewed_count) {
             fprintf(out,"\nNot reviewed: %d file%s over the %d-token native input:",unreviewed_count,unreviewed_count==1?"":"s",JOV_PROMPT_LIMIT);
             for(int i=count;i<count+unreviewed_count;i++) {
