@@ -18,7 +18,7 @@ cmp "$ref/results.json" "$work/results.json"
 head -8 "$work/corpus/eval-expected.jsonl" > "$work/replay-gold"
 head -8 "$work/boundary.jsonl" > "$work/replay-inputs"
 replay() {
-    ./build/score-quality "$work/replay-gold" "$work/replay-inputs" "$1" aml/prepare.aml > "$work/replay-score"
+    ./build/score-quality --model onejev-ascii "$work/replay-gold" "$work/replay-inputs" "$1" aml/prepare.aml > "$work/replay-score"
 }
 replay "$work/canonical-live.jsonl"
 grep -Fq '"boundary_policy":"signed-int-comparison/1","all":{"total":8,"correct":8' "$work/replay-score"

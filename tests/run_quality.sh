@@ -22,7 +22,7 @@ mkdir "$work/aml" "$work/models" "$work/cases" "$result"
 # Freeze both arms before either producer runs. Generation and verification
 # then share the same files, even if the source checkout is edited mid-run.
 cp aml/answer.aml aml/score-choices.aml "$work/aml/"
-cp models/onejev-0.8b.json "$work/models/"
+cp models/onejev-0.8b-ascii.json "$work/models/"
 cp "$cases/inputs.jsonl" "$cases/expected.jsonl" "$cases/baseline-prepare.aml" "$cases/candidate-prepare.aml" "$work/cases/"
 # This runner replays the registered 38-case experiment. Verify the same
 # snapshot that generation and scoring will consume against its protocol.
@@ -47,17 +47,17 @@ registered expected.jsonl expected_sha256
 registered baseline-prepare.aml baseline_prompt_sha256
 registered candidate-prepare.aml candidate_prompt_sha256
 # These 38 inputs use the plain review path. The current production readout
-# and manifest must reproduce that experiment on both question templates.
+# and the recorded ASCII manifest must reproduce that experiment on both question templates.
 check_digest aml/score-choices.aml 4c363922f82788a55ab3a0986ee58a02d0c773d696cc260c202c732f19d1c80e
 check_digest aml/answer.aml 8925b7e962fa4dfb51494c817d1fc333e11dd46f5206fa01f0683471b8a6e095
-check_digest models/onejev-0.8b.json e0882cf66c03b8375c55185a154c1993108d8c687196339a75374a6248b66b46
+check_digest models/onejev-0.8b-ascii.json e0882cf66c03b8375c55185a154c1993108d8c687196339a75374a6248b66b46
 for variant in baseline candidate; do
     cp "$work/cases/$variant-prepare.aml" "$work/aml/prepare.aml"
-    if ! (cd "$work" && "$root/build/jovovich" "$model" "$tokenizer" --json < cases/inputs.jsonl) > "$result/$variant-answers.jsonl" 2> "$result/$variant.log"; then
+    if ! (cd "$work" && "$root/build/jovovich" --model onejev-ascii "$model" "$tokenizer" --json < cases/inputs.jsonl) > "$result/$variant-answers.jsonl" 2> "$result/$variant.log"; then
         cat "$result/$variant.log" >&2
         exit 1
     fi
-    (cd "$work" && "$root/build/score-quality" cases/expected.jsonl cases/inputs.jsonl "$result/$variant-answers.jsonl" aml/prepare.aml) > "$result/$variant-score.json"
+    (cd "$work" && "$root/build/score-quality" --model onejev-ascii cases/expected.jsonl cases/inputs.jsonl "$result/$variant-answers.jsonl" aml/prepare.aml) > "$result/$variant-score.json"
 done
 sh tools/publish_directory.sh "$work" "$result" "$out"
 printf 'Complete paired native run saved in %s\n' "$out"

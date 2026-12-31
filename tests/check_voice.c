@@ -41,7 +41,18 @@ static void check_tokens(const char *path) {
     int ids[128];
     if (!t || jov_prompt_ids(t,prompt,ids,128)!=(int)(sizeof(reference)/sizeof(*reference)) ||
         memcmp(ids,reference,sizeof(reference))) fail("em dash tokenization differs from reference");
-    const char *outside[]={"x—y","x —y","x— y","x  — y","x —  y","x — ","é — y","x — yé","x — y —λ"};
+    /* The qwen3 conversion encodes NFC text without the em dash splice. */
+    const char *covered[]={"x—y","x —y","x— y","x  — y","x —  y","x — ","é — y","x — yé","x — y —λ"};
+    for (size_t i=0;i<sizeof(covered)/sizeof(*covered);i++) {
+        char text[64];int n=jov_prompt_ids(t,covered[i],ids,128),len=0;
+        for (int k=0;k<n;k++) {
+            int size=bpe_decode_token_capacity(t,ids[k]),got=0;
+            if (size<1 || len+size>(int)sizeof(text) || (got=bpe_decode_token(t,ids[k],text+len,size))<1) fail("covered text does not decode");
+            len+=got;
+        }
+        if (n<1 || len!=(int)strlen(covered[i]) || memcmp(text,covered[i],(size_t)len)) fail("covered text refused or decoded differently");
+    }
+    const char *outside[]={"e\xcc\x81 — y","x — y\xc3"};   /* e + combining acute is not NFC-checked; a cut UTF-8 byte */
     for (size_t i=0;i<sizeof(outside)/sizeof(*outside);i++)
         if (jov_prompt_ids(t,outside[i],ids,128)) fail("admitted uncovered prompt text");
     bpe_free(t);

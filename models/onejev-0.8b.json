@@ -2,8 +2,8 @@
   "model_id": "OmniJev/OneJev-0.8B",
   "revision": "c02e305b430b56c1e82f9675ba8c293a22646891",
   "weights_sha256": "b587ecb42b7d022f782ea72c8b84e94b8292ae3f5aa67e1364851b4d4e32b7e6",
-  "tokenizer_sha256": "9bad2a5c9b99fe69916a6c4bd09f96e385030585b136ee256067e054ec755b8e",
-  "conversion": "NoTorch qwen35_to_gguf; source-layout version 1",
+  "tokenizer_sha256": "80690a7dc3ad32f7dbe987169ec3f21864c1a269e9a08ba18848c0178b0b7780",
+  "conversion": "NoTorch qwen35_to_gguf; source-layout version 1; tokenizer pre-type qwen3",
   "arithmetic": "float32",
-  "text_boundary": "ASCII and U+2014 between single spaces flanked by printable non-space ASCII in the review CLI. The NoTorch reference runner also accepts explicit IDs."
+  "text_boundary": "UTF-8 that passes the NFC quick check in the review CLI; other text is refused before inference. The NoTorch reference runner also accepts explicit IDs."
 }

@@ -131,7 +131,7 @@ int main(int argc,char**argv) {
         memmove(argv+1,argv+3,(size_t)(argc-2)*sizeof(*argv));
         argc -= 2;
     }
-    if(!manifest_path || argc!=5){fprintf(stderr,"Usage: %s [--model onejev|onejev1.6] [--expect-prompts SHA256] [--text-threshold P] EXPECTED.jsonl INPUTS.jsonl ANSWERS.jsonl PREPARE.aml\n",argv[0]);return 2;}
+    if(!manifest_path || argc!=5){fprintf(stderr,"Usage: %s [--model onejev|onejev-ascii|onejev1.6] [--expect-prompts SHA256] [--text-threshold P] EXPECTED.jsonl INPUTS.jsonl ANSWERS.jsonl PREPARE.aml\n",argv[0]);return 2;}
     FILE *g=NULL,*i=NULL,*a=NULL;
     snapshot labels={0},inputs={0},prepare={0},threshold_policy={0},witness={0};
     char*manifest=nj_load(manifest_path,NULL),*gold=NULL,*input=NULL,*answer=NULL;size_t gc=0,ic=0,ac=0;

@@ -8,7 +8,7 @@ ref=examples/execution-traces
 cmp "$ref/receipts.jsonl" "$work/receipts.jsonl"
 for arm in source control observed witness; do
     ./build/trace-corpus "$arm" > "$work/$arm.jsonl"
-    ./build/score-quality "$work/expected.jsonl" "$work/$arm.jsonl" "$ref/$arm-answers.jsonl" aml/prepare.aml > "$work/$arm-score.json"
+    ./build/score-quality --model onejev-ascii "$work/expected.jsonl" "$work/$arm.jsonl" "$ref/$arm-answers.jsonl" aml/prepare.aml > "$work/$arm-score.json"
 done
 score() {
     ./build/score-traces "$work/source-score.json" "$work/control-score.json" "$work/observed-score.json" "$1"

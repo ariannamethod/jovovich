@@ -13,16 +13,16 @@ XDG_CONFIG_HOME="$tmp/xdg" sh tools/comment-pairs.sh "$corpus"
 build/trace-corpus paired > "$tmp/carryover"
 build/trace-corpus expected > "$tmp/labels"
 if test "$#" -eq 0; then
-    gzip -dc "$ref/original.jsonl.gz" > "$tmp/onejev"
+    gzip -dc "$ref/original.jsonl.gz" > "$tmp/onejev-ascii"
     gzip -dc "$ref/candidate.jsonl.gz" > "$tmp/onejev1.6"
 else
-    cp "$1" "$tmp/onejev"
+    cp "$1" "$tmp/onejev-ascii"
     cp "$2" "$tmp/onejev1.6"
 fi
 verify_git() {
     build/jovovich-report --model "$profile" "$1" "$tmp/answer" --json > "$tmp/report"
 }
-for profile in onejev onejev1.6; do
+for profile in onejev-ascii onejev1.6; do
     i=0
     while IFS= read -r row; do
         i=$((i+1))
@@ -43,12 +43,12 @@ reject() {
     test ! -s "$tmp/rejected"
 }
 # A valid receipt for one body must fail verification against the other.
-reject build/jovovich-report examples/run-selection/git-input.jsonl "$tmp/answer" --json
+reject build/jovovich-report --model onejev-ascii examples/run-selection/git-input.jsonl "$tmp/answer" --json
 reject build/jovovich-report --model unknown examples/run-selection/git-input.jsonl "$tmp/answer"
-reject build/score-quality "$tmp/labels" "$tmp/carryover" "$tmp/controls" aml/prepare.aml
-sed -n '66p' "$tmp/onejev" > "$tmp/answer"
+reject build/score-quality --model onejev-ascii "$tmp/labels" "$tmp/carryover" "$tmp/controls" aml/prepare.aml
+sed -n '66p' "$tmp/onejev-ascii" > "$tmp/answer"
 reject build/jovovich-report --model onejev1.6 examples/run-selection/git-input.jsonl "$tmp/answer"
-build/compare-comment-pairs "$corpus/index.tsv" "$tmp/labels" "$tmp/onejev" "$tmp/onejev1.6" "$ref/draw-reference.json" > "$tmp/results"
+build/compare-comment-pairs "$corpus/index.tsv" "$tmp/labels" "$tmp/onejev-ascii" "$tmp/onejev1.6" "$ref/draw-reference.json" > "$tmp/results"
 if test "$#" -eq 0; then
     cmp "$ref/results.json" "$tmp/results"
     echo 'Verified both checkpoint identities, paired prompt hashes and 132 native decisions'

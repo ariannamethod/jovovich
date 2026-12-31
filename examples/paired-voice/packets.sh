@@ -43,7 +43,7 @@ if test "$#" -eq 2; then
     cmp -s "$stage/events" "$stage/unique" || fail "Duplicate key in live receipt"
 fi
 jq -cen --argjson live "$live" --slurpfile fresh "$stage/live" \
-    --slurpfile model models/onejev-0.8b.json \
+    --slurpfile model models/onejev-0.8b-ascii.json \
     --slurpfile trainIndex "$train/results.json" --slurpfile trainVotes "$stage/train" \
     --slurpfile heldIndex "$held/results.json" --slurpfile heldVotes "$stage/held" \
     --rawfile lines examples/voice-pilot/lines.tsv --rawfile refs "$dir/references.tsv" \

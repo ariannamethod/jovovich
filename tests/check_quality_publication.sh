@@ -17,13 +17,13 @@ cat > "$tmp/repo/build/score-quality" <<'SCORER'
 #!/bin/sh
 set -eu
 "$QUALITY_REPO/build/score-quality" "$@"
-if test -n "${MUTATE_CHECKOUT:-}" && test "${3##*/}" = baseline-answers.jsonl; then
+if test -n "${MUTATE_CHECKOUT:-}" && test "${5##*/}" = baseline-answers.jsonl; then
     # Baseline has been scored; replace the same named files before candidate.
     src=$MUTATE_CHECKOUT/examples/quality-20261106
     sed 's/"expected":"CLEAN"/"expected":"TEMP"/;s/"expected":"CONCERN"/"expected":"CLEAN"/;s/"expected":"TEMP"/"expected":"CONCERN"/' "$src/expected.jsonl" > "$src/other"
     mv "$src/other" "$src/expected.jsonl"
     for source in "$src/inputs.jsonl" "$src/candidate-prepare.aml" "$MUTATE_CHECKOUT"/aml/*.aml \
-        "$MUTATE_CHECKOUT/models/onejev-0.8b.json"; do
+        "$MUTATE_CHECKOUT/models/onejev-0.8b-ascii.json"; do
         printf 'changed\n' > "$source"
     done
     : > "$MUTATE_CHECKOUT/swapped"
@@ -37,7 +37,7 @@ cmp - "$QUALITY_CASES/inputs.jsonl"
 for policy in answer score-choices; do
     cmp "aml/$policy.aml" "$QUALITY_REPO/aml/$policy.aml"
 done
-cmp models/onejev-0.8b.json "$QUALITY_REPO/models/onejev-0.8b.json"
+cmp models/onejev-0.8b-ascii.json "$QUALITY_REPO/models/onejev-0.8b-ascii.json"
 cmp -s aml/prepare.aml "$QUALITY_CASES/baseline-prepare.aml" && arm=baseline || arm=candidate
 cmp aml/prepare.aml "$QUALITY_CASES/$arm-prepare.aml"
 test "${FAIL_ARM:-}" != "$arm" || { echo "failed $arm" >&2; exit 1; }
@@ -94,7 +94,7 @@ for file in inputs.jsonl expected.jsonl baseline-prepare.aml candidate-prepare.a
     test ! -e "$tmp/unregistered"
     cp "$QUALITY_CASES/$file" "$cases/$file"
 done
-for file in aml/score-choices.aml aml/answer.aml models/onejev-0.8b.json; do
+for file in aml/score-choices.aml aml/answer.aml models/onejev-0.8b-ascii.json; do
     case $file in
         aml/score-choices.aml) printf 'probabilities = [1, 0]\n' > "$file" ;;
         *) printf '\n' >> "$file" ;;
