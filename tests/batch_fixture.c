@@ -29,6 +29,12 @@ int main(int argc,char**argv) {
         jov_source source={o[0],o[1],o[2],o[3],o[4],o[5],num(s,"rule_first_line"),num(s,"rule_last_line")};
         char ih[65];assert(!hash_bytes(line,(size_t)n,ih));
         if(i==1 && !strcmp(argv[3],"badhash"))ih[0]=ih[0]=='0'?'1':'0';
+        if(!strcmp(argv[3],"skipall") || (i==0 && !strcmp(argv[3],"skip0"))) {
+            printf("{\"schema\":\"jovovich.unreviewed/1\",\"id\":\"%s\",\"scope\":{\"file\":\"%s\"},\"reason\":\"native_input_limit\","
+                   "\"prompt_tokens\":9000,\"limit\":8192,\"model\":{\"id\":\"%s\",\"revision\":\"%s\"},\"execution\":{\"engine\":\"NoTorch\","
+                   "\"input_sha256\":\"%s\",\"weights_sha256\":\"%s\",\"tokenizer_sha256\":\"%s\"}}\n",id,file,model,revision,ih,wh,th);
+            goto next;
+        }
         jov_execution e={ih,wh,th,20763,1,0,NULL,NULL,NULL,NULL};
         jov_html_state html={0};char ph[65],reverse_ph[65];
         jov_html_receipt view={.prompt_sha256=ph,.reverse_prompt_sha256=reverse_ph};
@@ -67,6 +73,7 @@ int main(int argc,char**argv) {
         assert(!jov_review_json(stdout,&r));
         jov_html_free(&html);
         jov_fact_free(fact);
+next:
         free(id);free(file);free(context);free(rule);free(change);for(int j=0;j<6;j++)free(o[j]);i++;
     }
     assert(i>=1);fclose(f);free(line);free(m);free(model);free(revision);free(wh);free(th);am_persistent_mode(0);return 0;

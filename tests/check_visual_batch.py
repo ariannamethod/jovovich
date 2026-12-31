@@ -236,6 +236,22 @@ def main():
         batch.write_bytes(packed);answers.write_bytes(good)
         command([args.report, batch, answers, "--json"], ok=False)
         assert checkpoint(memory) == journal
+        # Per-file rules: an unreviewed text row before an image keeps each image's own fact.
+        scoped_facts = work / "scoped-facts"; scoped_facts.mkdir()
+        request_file.write_text("".join(encode(r) + "\n" for r in requests))
+        scoped = command([args.pack, "--remember", scoped_facts, "studio/east", "requirements",
+                          "--scoped-rules", encode([dict(scope="math.c", key="math", path="RULES.md", first=1, last=1)]),
+                          "--with-visual", memory, "studio/east", 7, request_file,
+                          "--all", repo, commits[0], commits[1], "RULES.md", 1, 1])
+        srows = [json.loads(x) for x in scoped.splitlines()]
+        assert [r["file"] for r in srows] == [paths[0], "math.c", paths[1]] and srows[1]["fact"]["key"] == "math"
+        assert all(r["batch"]["schema"] == "jovovich.git-batch/4" for r in srows)
+        text_input.write_bytes(scoped.splitlines(keepends=True)[1])
+        skip_vote = command([ROOT / "build/batch-fixture", "emit", text_input, "skip0"])
+        votes = b"".join(fake_visual(r["visual_request"], memory, False) if "visual_request" in r else skip_vote for r in srows)
+        result = json.loads(report(scoped, votes))
+        assert [u["file"] for u in result["unreviewed"]] == ["math.c"] and result["summary"]["reviewed_files"] == 2
+        assert [(f["file"], f["fact"]["key"]) for f in result["visual_facts"]] == [(p, "requirements") for p in paths]
         print("PASS: mixed/text/visual-only aggregation, both option orders, complete coverage, rule memory, foreign/tampered/missing/duplicate/reordered refusals; journal unchanged")
 
 

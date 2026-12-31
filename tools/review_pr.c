@@ -380,7 +380,10 @@ static int review(int argc, char **argv, jov_review_profile *profile, char **ori
     if (remember) for (int i = 0; i < 3; i++) pack[np++] = source[i];
     pack[np] = NULL;
     if (stage(dir, "packed.jsonl", NULL, pack, JOV_BATCH_MAX_BYTES) || measure(dir, repo, probes, count)) goto done;
-    const char *judge[] = {"./build/jovovich", argv[6], argv[7], "--json", visual_memory ? "--with-visual" : NULL, visual_memory, NULL};
+    const char *judge[7] = {"./build/jovovich", argv[6], argv[7], "--json"};
+    int nj = 4;
+    if (visual_memory) { judge[nj++] = "--with-visual"; judge[nj++] = visual_memory; }
+    judge[nj++] = "--skip-oversized"; judge[nj] = NULL;
     if (stage(dir, "answers.jsonl", batch, judge, JOV_BATCH_MAX_BYTES)) goto done;
     const char *report[] = {"./build/jovovich-report", batch, answers, "--json", "--signature", argv[6], argv[7],
                            "--memory", memory, "--record-pr", scope, metadata, "--compare-previous",

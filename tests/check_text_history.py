@@ -162,6 +162,25 @@ else:
     assert len(json.loads(history(number=8))["observations"]) == 1
     assert len(observations()) == 3
 
+    # A file reviewed before and over the native input limit now is "not reviewed this time".
+    skip_results = []
+    for state, mode in ((1, "clean"), (2, "skip0")):
+        folder = work / f"east-9-{state}"; folder.mkdir()
+        batch = folder / "batch.jsonl"
+        batch.write_bytes(run([ROOT / "build/jovovich-pack", "--recall", memory, "fixture/east", "output-rule",
+                               "--all", repo, commits[0], commits[state]]))
+        answers = folder / "answers.jsonl"; answers.write_bytes(run([ROOT / "build/batch-fixture", "emit", batch, mode]))
+        metadata = folder / "pr.json"
+        metadata.write_text(encode(dict(number=9, url="https://github.com/fixture/east/pull/9", createdAt="2026-10-01T09:00:00Z",
+                                        baseRefOid=commits[0], headRefOid=commits[state])))
+        skip_results.append(json.loads(report(dict(batch=batch, answers=answers, scope="fixture/east", metadata=metadata))))
+    skipped = skip_results[1]
+    assert skipped["summary"]["unreviewed_files"] == 1 and [u["file"] for u in skipped["unreviewed"]] == ["a.c"]
+    assert [(f["file"], f["transition"]) for f in skipped["review_comparison"]["files"]] == \
+        [("a.c", "not_reviewed_after"), ("z.c", "unchanged_clean")]
+    saved = json.loads(history(number=9))["observations"][-1]["evidence"]["review"]
+    assert [f["file"] for f in saved["files"]] == ["z.c"] and [u["file"] for u in saved["unreviewed"]] == ["a.c"]
+
     stable = snapshots()
     for changes in ({"headRefOid":commits[0]}, {"url":"https://github.com/fixture/west/pull/7"}, {"createdAt":"2026-10-02T09:00:00Z"}):
         earlier["metadata"].write_text(encode(earlier["meta"] | changes)); report(earlier,ok=False)

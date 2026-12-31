@@ -273,7 +273,18 @@ int jov_report_html(FILE *destination, const char *report, const char *metadata)
     if (number(summary, "reviewed_files", count) || number(summary, "concern_files", concerns) ||
         number(summary, "clean_files", count - concerns) || decision(nj_get(summary, "verdict")) != (concerns > 0) ||
         (visuals > 0) != nj_is(nj_get(report, "schema"), "jovovich.review-report/2")) goto done;
-    if (visuals && (number(nj_get(report, "visual_summary"), "reviewed_files", visuals) ||
+    const char *skipped[FILES]; int unreviewed = array(nj_get(report, "unreviewed"), skipped, FILES);
+    if (unreviewed < 0 || count + unreviewed > FILES ||
+        (unreviewed ? number(summary, "unreviewed_files", unreviewed) : nj_get(summary, "unreviewed_files") != NULL)) goto done;
+    for (int i = 0; i < unreviewed; i++) {
+        long long tokens, limit; char *path = nj_string(nj_get(skipped[i], "file"));
+        int bad = !path || !*path || find(views, count, nj_get(skipped[i], "file")) >= 0 ||
+                  nj_int(nj_get(skipped[i], "prompt_tokens"), &tokens) || nj_int(nj_get(skipped[i], "limit"), &limit) ||
+                  limit < 1 || tokens <= limit;
+        for (int j = 0; !bad && j < i; j++) bad = equal(nj_get(skipped[j], "file"), path);
+        free(path); if (bad) goto done;
+    }
+    if (visuals &&(number(nj_get(report, "visual_summary"), "reviewed_files", visuals) ||
         number(nj_get(report, "visual_summary"), "concern_files", visual_concerns) ||
         number(nj_get(report, "visual_summary"), "clean_files", visuals - visual_concerns))) goto done;
     const char *comparison = nj_get(report, "review_comparison"), *number_value = nj_get(report, "pull_request");
@@ -321,11 +332,23 @@ int jov_report_html(FILE *destination, const char *report, const char *metadata)
     fputs(report_style, out); fputs("</style></head><body><main><header><span class=\"brand\">JOVOVICH</span><span class=\"context\">", out);
     if (repository) escape(out, repository); else fputs("Code review", out);
     if (pr) fprintf(out, " · PR #%lld", pr);
-    fputs("</span><span class=\"saved\">Saved review</span></header><section class=\"hero\"><p class=\"eyebrow\">Model verdict</p>", out);
-    fprintf(out, "<h1 class=\"%s\">%s</h1><p class=\"counts\">%d files reviewed · %d concern · %d clean</p>", concerns ? "concern" : "clean", concerns ? "CONCERN" : "CLEAN", count, concerns, count - concerns);
+    fprintf(out, "</span><span class=\"saved\">Saved review</span></header><section class=\"hero\"><p class=\"eyebrow\">Model verdict%s</p>", unreviewed ? " over the reviewed files" : "");
+    fprintf(out, "<h1 class=\"%s\">%s</h1><p class=\"counts\">%d files reviewed · %d concern · %d clean", concerns ? "concern" : "clean", concerns ? "CONCERN" : "CLEAN", count, concerns, count - concerns);
+    if (unreviewed) fprintf(out, " · %d not reviewed", unreviewed);
+    fputs("</p>", out);
     fprintf(out, "<p class=\"commits\"><code>%.12s → %.12s</code></p>", base, head);
     if (checks) {
         fprintf(out, "<p class=\"check %s\">Execution checks · %d met · %d failed</p>", selected != requirements_met ? "concern" : "clean", requirements_met, selected - requirements_met);
+    }
+    if (unreviewed) {
+        fputs("<p class=\"check concern\">Not reviewed, over the native input limit:", out);
+        for (int i = 0; i < unreviewed; i++) {
+            long long tokens = 0; nj_int(nj_get(skipped[i], "prompt_tokens"), &tokens);
+            fputs(i ? ", <code>" : " <code>", out);
+            if (text(out, nj_get(skipped[i], "file"))) goto done;
+            fprintf(out, "</code> (%lld tokens)", tokens);
+        }
+        fputs("</p>", out);
     }
     fputs("</section>", out);
     if (shared_rule) { fputs("<section class=\"rule\"><p class=\"eyebrow\">The rule</p><blockquote>", out); escape(out, views[0].rule); fputs("</blockquote></section>", out); }

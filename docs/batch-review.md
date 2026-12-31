@@ -337,7 +337,9 @@ The packer accepts up to **64 changed paths**, **256 KiB per Git capture**, and
 **16 MiB per batch**, with **1 MiB per JSONL row**. Report inputs and answer
 streams have the same row and total byte bounds. In the text-only mode, binary changes or an exceeded
 bound abort the entire pack before any row is written. The native model reads
-UTF-8 that passes the NFC quick check, up to 8,192 tokens.
+UTF-8 that passes the NFC quick check, up to 8,192 tokens. A PR review lists a
+longer text file as not reviewed, with its token count, and judges the rest. The
+verdict then covers the reviewed files, and the headline and HTML view say so.
 
 A batch that selected an AML rule fact also binds its complete receipt into the
 batch digest. Every file uses that receipt and the report checks it against
