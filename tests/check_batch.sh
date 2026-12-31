@@ -72,8 +72,18 @@ jq -e '.summary=={verdict:"CLEAN",reviewed_files:1,concern_files:0,clean_files:1
     and (.unreviewed[0].id|length)==64 and [.reviews[].scope.file]==["status.c"]' build/report-skip.json >/dev/null
 ./build/jovovich-report build/batch-input.jsonl build/answers-skip.jsonl > build/report-skip.md
 grep -q 'Reviewed files: 1 ' build/report-skip.md
-grep -qF '**JOVOVICH · CLEAN** · 1 not reviewed' build/report-skip.md
+grep -qF '**JOVOVICH · CLEAN** over the reviewed files · 1 not reviewed' build/report-skip.md
 grep -qF 'Not reviewed: 1 file over the 8192-token native input: math\.c (9000 tokens)' build/report-skip.md
+./build/jovovich-view build/report-skip.json > build/report-skip.html
+grep -qF 'Model verdict over the reviewed files</p>' build/report-skip.html
+grep -qF '1 files reviewed · 0 concern · 1 clean · 1 not reviewed</p>' build/report-skip.html
+grep -qF 'Not reviewed, over the native input limit: <code>math.c</code> (9000 tokens)</p>' build/report-skip.html
+./build/jovovich-view build/report-clean.json | grep -qi 'not reviewed' && exit 1
+for edit in 's/"unreviewed_files":1/"unreviewed_files":2/' 's/"unreviewed":\[{"file":"math.c"/"unreviewed":[{"file":"status.c"/' \
+    's/"prompt_tokens":9000/"prompt_tokens":8192/'; do
+    sed "$edit" build/report-skip.json > build/report-skip-edited.json
+    if ./build/jovovich-view build/report-skip-edited.json > build/report-skip-edited.html 2>/dev/null; then exit 1; fi
+done
 for edit in 's/"prompt_tokens":9000/"prompt_tokens":8192/' 's/"limit":8192/"limit":4096/' \
     's/"file":"math.c"/"file":"status.c"/' 's/"input_sha256":"[0-9a-f]/"input_sha256":"g/' \
     's/"reason":"native_input_limit"/"reason":"other"/'; do

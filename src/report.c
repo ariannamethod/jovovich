@@ -367,8 +367,8 @@ int main(int argc,char **argv) {
                         checked_runs,checked_runs-failed_runs,failed_runs);
     if(!opts.compare_previous)fputs("}\n",out);
     }else {
-        char partial[48]="";
-        if(unreviewed_count)snprintf(partial,sizeof(partial)," · %d not reviewed",unreviewed_count);
+        char partial[64]="";
+        if(unreviewed_count)snprintf(partial,sizeof(partial)," over the reviewed files · %d not reviewed",unreviewed_count);
         fprintf(out,"**JOVOVICH · %s**%s%s\n\nReviewed files: %d · CONCERN: %d · CLEAN: %d\n\nBatch: `%s`\n",
                 verdict,(checked_runs || opts.count)?" (model vote)":"",partial,count,concern,count-concern,digest);
         if(unreviewed_count) {
